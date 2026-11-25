@@ -226,7 +226,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
             <p>Describe one or more tickets on the left and click <b>Draft tasks</b>. Each draft is matched to the exact ACE client, module and status names. You can edit everything before filling.</p>
             <div className="standby-tips">
               <span className="tip-badge">Safe</span>
-              <small>You review every field and tick the tickets you want. Only then does <b>Create selected in ACE</b> fill, check and save each one with <b>{meta.assignee || 'you'}</b> ticked in Assign To.</small>
+              <small>You review every field and tick the tickets you want. Only then does <b>Create selected in ACE</b> fill, check and save each one with <b>{meta.assignee || 'you'}</b> ticked in Assign To. The exception is <b>Create &amp; save tickets</b> on the Timesheet tab: it saves all its drafts at once, without review, unless something is missing.</small>
             </div>
           </div>
         )}
@@ -247,7 +247,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
                 <span className="pill">{chosen.length} of {tasks.length} selected · assigned to {meta.assignee}</span>
               </div>
             </div>
-            {covered > 0 && <p className="hint">{covered} {covered===1?'piece of work is':'pieces of work are'} already covered by a ticket assigned to you, so {covered===1?'it starts':'they start'} unticked. Tick one only if it really needs a new ticket.</p>}
+            {covered > 0 && <p className="hint">{covered} {covered===1?'piece of work is':'pieces of work are'} already covered by a ticket assigned to you, so {covered===1?'it starts':'they start'} unticked, except for Timesheet tickets, which are all ticked. A new ticket is created only for a ticked one.</p>}
             <div className="plans-scroll-area">
               {tasks.map((t, i) => {
                 const off = locked || finished(t);
@@ -262,7 +262,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
                       {t.outcome.status==='saved' ? `Saved${t.outcome.ticket ? ' · '+t.outcome.ticket : ''}` : t.outcome.status==='filled' ? 'Filled, not saved' : 'Check ACE'}</span>
                       : <button className="ghost small" disabled={off} onClick={()=>setTasks(ts=>ts.filter((_, j)=>j!==i))}>Remove</button>}
                   </div>
-                  {t.existingTicket && <p className="covered">Already covered by <b>{t.existingTicket}</b>, assigned to you. No new ticket needed unless you tick it.</p>}
+                  {t.existingTicket && <p className="covered">Already covered by <b>{t.existingTicket}</b>, assigned to you. A new ticket is created only if it is ticked.</p>}
                   {t.warnings?.map((w, k) => <p className="warning" key={k}>{w}</p>)}
                   {t.askDone && <div className={'done-question '+(t.done == null ? 'bad' : '')}>
                     <span>Have you completed this?{t.workDate && <small> Work done on {new Date(t.workDate+'T12:00:00').toLocaleDateString('en-IN',{weekday:'short', day:'numeric', month:'short'})}.</small>}</span>
@@ -348,8 +348,8 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
     {busy && <div role="status" className="status"><span className="spinner"/>{busy}</div>}
     <footer>
       <span>ACE TASK CREATOR</span>
-      <span>Saves only the tickets you tick</span>
-      <span>Your review. Your final say.</span>
+      <span>Saves the tickets you tick, or all drafts from the Timesheet</span>
+      <span>You review first, except Timesheet tickets.</span>
     </footer>
   </div>;
 }
