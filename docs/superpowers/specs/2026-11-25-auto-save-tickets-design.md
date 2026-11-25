@@ -1,6 +1,6 @@
 # Auto-save tickets from the timesheet, and drop ACE's zero-length rows
 
-Date: 2026-11-25. Status: proposed.
+Date: 2026-11-25. Status: implemented (feat/auto-save-tickets).
 
 ## Why
 

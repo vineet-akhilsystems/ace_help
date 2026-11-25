@@ -42,10 +42,15 @@ Working days are Monday–Saturday; only Sunday is off.
    ("Create selected in ACE"); `POST /tasks/fill` ("Fill only") fills and verifies without saving.
 5. After Save ACE shows green "Saved" and clears the form, with **no ticket number**. Find the new ASPL number in
    the Assigned list by description (`match_new_tickets`) and report it.
+6. **Exception (asked for by the user, 2026-11-25):** Timesheet → "Create & save tickets" drafts one ticket per
+   untagged row (`/tasks/from-timesheet`) and saves them with `/tasks/create` in one click, then tags the rows. Status
+   is `Completed` unless `stillInProgress(description)` (`frontend/src/plan.js`) says the work is still going on, then
+   `Open`. If any draft has a problem (`autoSaveIssues`) nothing is saved and the drafts stay on Create tasks. Ticket
+   ideas and dictated notes still use the review, tick, "Create selected in ACE" flow.
 
 ## Never
 
-- Save a ticket the user didn't select, or save a timesheet (daily task report) — those are never saved.
+- Save a ticket the user didn't select (except the Create & save tickets path in step 6), or save a timesheet (daily task report) — those are never saved.
 - Re-save a ticket after an unclear result: check the user's Assigned list first, or ACE gets a duplicate.
 - Write file names, paths or commit hashes into the description.
 
