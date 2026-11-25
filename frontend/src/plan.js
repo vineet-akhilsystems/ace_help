@@ -75,6 +75,15 @@ export function syncStatusNote(task) {
 export function markDone(task, done, statuses) {
   return syncStatusNote({...task, done, status: snapOption(done ? 'Completed' : 'Open', statuses)});
 }
+// Drafted descriptions that admit the work is unfinished stay Open; everything else is Completed.
+const IN_PROGRESS = /\b(still|in progress|not yet|pending|remain(s|ing)?|to be (done|tested|configured|deployed)|needs? to|has to be|will continue|ongoing|worked on)\b/i;
+export function stillInProgress(text) {
+  return IN_PROGRESS.test(String(text || ''));
+}
+// Ticks every draft and answers "Have you completed this?" from its own description.
+export function autoMarkDone(tasks, statuses) {
+  return tasks.map(t => ({...markDone(t, !stillInProgress(t.description), statuses), pick: true}));
+}
 export function completionIssues(tasks, numbers = tasks.map((_, i) => i + 1)) {
   return tasks.map((t, i) => t.askDone && t.done == null ? `Task ${numbers[i]}: answer "Have you completed this?"` : null).filter(Boolean);
 }
@@ -148,4 +157,8 @@ export function taskIssues(tasks, options, numbers = tasks.map((_, i) => i + 1),
   });
   if (!tasks.length) issues.push('Add at least one task.');
   return issues;
+}
+// Anything listed here blocks an automatic save.
+export function autoSaveIssues(tasks, options) {
+  return [...taskIssues(tasks, options), ...completionIssues(tasks)];
 }

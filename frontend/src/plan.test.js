@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {total,validation,tagTask,taskIssues,adjustLongDay,snapOption,ticketlessRows,applyTicketLinks,ideaNotes,markDone,completionIssues,aceTask,groupIssues,syncStatusNote,STATUS_NOTES} from './plan';
+import {total,validation,tagTask,taskIssues,adjustLongDay,snapOption,ticketlessRows,applyTicketLinks,ideaNotes,markDone,completionIssues,aceTask,groupIssues,syncStatusNote,STATUS_NOTES,stillInProgress,autoMarkDone,autoSaveIssues} from './plan';
 describe('editable preview validation',()=>{
   const tasks=[{description:'Work',start:'09:45',end:'14:30'},{description:'More work',start:'14:30',end:'19:00'}];
   it('computes the displayed total',()=>expect(total(tasks)).toBe('09:15'));
@@ -111,4 +111,28 @@ describe('target date',()=>{
     expect(taskIssues([t],null,[1],new Date(2026,9,28,23,0))).toEqual(['Task 1: Target Date must be later than now (ACE replaces a past date).']);
     expect(taskIssues([{...t,targetDate:'2026-10-29T18:00'}],null,[1],new Date(2026,9,28,23,0))).toEqual([]);
   });
+});
+
+describe('stillInProgress', () => {
+  it.each([
+    ['I worked on the export screen; it still needs testing by QA.', true],
+    ['The change is in place, and its running interval still has to be configured.', true],
+    ['I investigated the failure; the fix is pending review.', true],
+    ['Not yet deployed to UAT.', true],
+    ['I built the auto-assign worker and switched it on.', false],
+    ['I fixed the label and pushed the code.', false],
+  ])('%s -> %s', (text, expected) => expect(stillInProgress(text)).toBe(expected));
+});
+it('autoMarkDone ticks every draft and sets Completed or Open', () => {
+  const out = autoMarkDone([{description:'I fixed the label.', status:'Open', employeeRemarks:''},
+                            {description:'I worked on the report; still pending.', status:'Open', employeeRemarks:''}],
+                           ['Open', 'Completed']);
+  expect(out.map(t => [t.pick, t.done, t.status])).toEqual([[true, true, 'Completed'], [true, false, 'Open']]);
+});
+it('autoSaveIssues reports a missing option so nothing is saved', () => {
+  const options = {taskType:['New Requirement'], priority:['Medium'], client:['X'], module:['Augastam ai'], frdNature:['Medium'], status:['Open','Completed']};
+  const task = {taskType:'New Requirement', priority:'Medium', client:'X', module:'', status:'Open', askDone:true, done:true,
+    description:'d', keyword:'k', clientRemarks:'.', employeeRemarks:'.', effortDays:1, targetDate:'2099-01-01T18:00'};
+  expect(autoSaveIssues([task], options)).toEqual(['Task 1: choose Module.']);
+  expect(autoSaveIssues([{...task, module:'Augastam ai', done:null}], options)).toEqual(['Task 1: answer "Have you completed this?"']);
 });
