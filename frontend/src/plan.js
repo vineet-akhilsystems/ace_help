@@ -84,6 +84,9 @@ const IN_PROGRESS = new RegExp('\\b(' + [
   'remain(s|ing)? (to be|open|unfinished|pending)',
   'to be (done|tested|configured|deployed)', '(has|have|needs?) to be',
   'will continue', 'ongoing work', 'work is ongoing',
+  'need(s)? to (finish|complete|fix|test|check|deploy|review|update|add|do)',
+  'still (waiting|open|blocked)', 'await(ing|s)', 'work remains', '(item|task|point|issue|bug)s? remaining',
+  'not (finished|complete|completed|done|working)', 'blocked', 'on hold',
 ].join('|') + ')\\b', 'i');
 export function stillInProgress(text) {
   return IN_PROGRESS.test(String(text || ''));
