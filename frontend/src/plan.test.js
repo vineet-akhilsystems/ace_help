@@ -121,13 +121,20 @@ describe('stillInProgress', () => {
     ['Not yet deployed to UAT.', true],
     ['I built the auto-assign worker and switched it on.', false],
     ['I fixed the label and pushed the code.', false],
+    ['I worked on the export screen and shipped it.', false],
+    ['The button still works after the change.', false],
+    ['The layout remains responsive.', false],
+    ['I fixed the remaining bugs.', false],
+    ['The form needs to validate input, so I added validation.', false],
+    ['I fixed the pending-approval list.', false],
   ])('%s -> %s', (text, expected) => expect(stillInProgress(text)).toBe(expected));
 });
 it('autoMarkDone ticks every draft and sets Completed or Open', () => {
-  const out = autoMarkDone([{description:'I fixed the label.', status:'Open', employeeRemarks:''},
+  const out = autoMarkDone([{description:'I fixed the label.', status:'Open', employeeRemarks:`Note. ${STATUS_NOTES.open}`},
                             {description:'I worked on the report; still pending.', status:'Open', employeeRemarks:''}],
                            ['Open', 'Completed']);
   expect(out.map(t => [t.pick, t.done, t.status])).toEqual([[true, true, 'Completed'], [true, false, 'Open']]);
+  expect(out[0].employeeRemarks).toBe(`Note. ${STATUS_NOTES.done}`);
 });
 it('autoSaveIssues reports a missing option so nothing is saved', () => {
   const options = {taskType:['New Requirement'], priority:['Medium'], client:['X'], module:['Augastam ai'], frdNature:['Medium'], status:['Open','Completed']};

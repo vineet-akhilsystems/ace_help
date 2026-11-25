@@ -76,7 +76,15 @@ export function markDone(task, done, statuses) {
   return syncStatusNote({...task, done, status: snapOption(done ? 'Completed' : 'Open', statuses)});
 }
 // Drafted descriptions that admit the work is unfinished stay Open; everything else is Completed.
-const IN_PROGRESS = /\b(still|in progress|not yet|pending|remain(s|ing)?|to be (done|tested|configured|deployed)|needs? to|has to be|will continue|ongoing|worked on)\b/i;
+// Phrases are specific to unfinished work: bare "still", "remains", "needs to" or "worked on" also appear in finished work.
+const IN_PROGRESS = new RegExp('\\b(' + [
+  'still (needs?|has|have|to|in progress|pending|being|not)',
+  'in progress', 'not yet',
+  'pending (review|approval|testing|deployment|QA|from|on)', '(is|are) pending',
+  'remain(s|ing)? (to be|open|unfinished|pending)',
+  'to be (done|tested|configured|deployed)', '(has|have|needs?) to be',
+  'will continue', 'ongoing work', 'work is ongoing',
+].join('|') + ')\\b', 'i');
 export function stillInProgress(text) {
   return IN_PROGRESS.test(String(text || ''));
 }
