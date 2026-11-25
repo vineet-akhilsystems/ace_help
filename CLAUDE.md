@@ -66,6 +66,12 @@ reads them with `streamEvents` in `frontend/src/api.js`).
   `runtime/port.json`). `services/agent_context.py` builds the day context; `services/agent_drafts.py` validates a
   submitted draft and turns it into a `DayPlan` via `services/planner.build_day_plan` (time allocation, ticket
   prefix, `humanize` strips file names/paths/hashes). The agent instructions live in `agent/ace-timesheet/SKILL.md`.
+- `services/work_context.py` adds more day evidence to the agent context: the user's Claude Code, Codex and
+  Antigravity session prompts (from `~/.claude/projects`, `~/.codex/sessions`, `~/.gemini/antigravity`; sessions
+  run from the temp folder, `sdk`/`codex exec` runs and this repo are skipped; prompts before 05:00 count toward
+  the previous work day), email via the `akhil-email` MCP
+  server (`AGENT_EMAIL_PYTHON`), Chrome history titles and Windows Recent documents. Secrets and links are masked;
+  `AGENT_CONTEXT_SOURCES` turns sources off. Tests must stub these so they never read the real PC.
 - `services/ticket_ideas.py` scans local files/commits for a date range; `services/user_tickets.py` reads the user's
   tickets from the sibling `ace_mcp` reporting DB (`ACE_MCP_PATH`), falling back to the scraped Assigned list.
 
@@ -89,11 +95,17 @@ keep new logic there rather than in components.
   after re-reading that row's description, assignee and status.
 - Ticket defaults for the user's own work: Task Type `New Requirement`, Priority `Medium`, Client
   `Augastam (New Product)`, Module `Augastam ai`, FRD `Medium`, Status `Open` (or `Completed` when the user answers
-  "Have you completed this?" yes), Client/Employee Remarks `.`, assignee `ACE_ASSIGNEE` (default `Vineet Kukreti`)
+  "Have you completed this?" yes), Client Remarks saying the client gave none because it is a new requirement from our
+  side (`client_remark`), Employee Remarks a short first-person note from our side (agent-written, else
+  `employee_remark`), assignee `ACE_ASSIGNEE` (default `Vineet Kukreti`)
   ticked in Assign To. Before proposing a ticket for own work, check the user's assigned tickets.
 - Timesheet day rules (`app_rules.py`, mirrored in `plan.js`): working days Mon–Sat; workplace `Home` on Friday,
   `Office` otherwise; first task starts 09:45–10:00; contiguous rows; total ≥ 9:00 and < 9:30; a tagged row's
   description starts with `[ASPL-NNNNNN] `; descriptions ≤ 500 chars with no file names, paths or commit hashes.
+- Everything written into ACE (timesheet rows, ticket descriptions, remarks) is also the user's record for appraisals
+  and salary reviews: prompts and default texts must show ownership, specific action verbs and why the work matters,
+  while staying strictly factual (no invented results or numbers, no overstating unfinished work). See `VOICE` in
+  `services/agent_context.py` and the ticket prompt in `app_tasks.py`.
 - Coding agents used by the app stay read-only (no shell, no writes); keep recipes in `agent_runner.py` that way.
 - **This repo is never the user's work.** Every scan (git commits, files, ticket ideas, agent `list_dir`/`read_file`/
   `git_*`) must go through `safe_fs.is_excluded`, which skips this folder, any copy named `ace_portal_automation`,
@@ -128,7 +140,8 @@ keep new logic there rather than in components.
 ## Working here
 
 - `.env` (gitignored) holds `ACE_USERNAME`/`ACE_PASSWORD`/`ACE_BASE_URL` (legacy `USERNAME`/`PASSWORD`/`BASE_URL`
-  still read), `SARVAM_API_KEY`, agent settings (`AGENT_DEFAULT`, `AGENT_*_TIMEOUT_SECONDS`, `AGENT_SCAN_ROOT`,
+  still read), `SARVAM_API_KEY`, agent settings (`AGENT_DEFAULT`, `AGENT_*_TIMEOUT_SECONDS`, `AGENT_SCAN_ROOT` — several folders separated by `;`,
+  the first is the main one — `AGENT_EXCLUDE`,
   `ACE_MCP_PATH`, `ACE_GIT_AUTHOR`), and for Ticket assignment `ACE_ASSIGN_ACCOUNT` (which `<NAME>_USERNAME`/`_PASSWORD`
   pair creates the tickets, default `ACE_AGENT`) and `ACE_ASSIGN_SHEET_URL` (the Bug List sheet link). Read settings with `backend.config.setting()`, never `os.environ` directly
   (Windows defines `USERNAME` itself).

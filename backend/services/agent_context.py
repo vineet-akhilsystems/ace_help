@@ -1,13 +1,16 @@
 """Everything a coding agent needs to draft one day's timesheet."""
+import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from pathlib import Path
 from backend.app_rules import is_working_day, workplace
 from backend.app_status import CACHE, leave_days, read_json
 from backend.config import setting
+from backend.services import work_context
 from backend.services.activity_gatherer import scan_git_activity
-from backend.services.safe_fs import AccessError, _git, git_log, is_blocked_name, is_excluded, scan_root
+from backend.services.safe_fs import AccessError, _git, git_log, is_blocked_name, is_excluded, scan_roots
 from backend.services.user_tickets import load_user_tickets, rank_for_day
 
 NOTE_NAME = re.compile(r'^(\d{1,2})[-_.](\d{1,2})[-_.](\d{2}|\d{4})$')
@@ -15,10 +18,17 @@ VOICE = ('Write each description the way the developer would write their own dai
          'first person ("I"), plain natural English, past tense, full sentences, no bullet points, no marketing words. '
          'Cover, where the evidence supports it: what the task or ask was, what I actually did, where it stands now '
          '(done, in testing, still in progress), and any blocker or dependency, naming people exactly as the notes do. '
+         'These entries are also the developer\'s record of contribution, read again in appraisals and salary '
+         'reviews, so make ownership and value visible: use specific action verbs for what I did (designed, built, '
+         'fixed, investigated, reviewed, guided, delivered) rather than vague ones, and say why the work matters '
+         '(the purpose or benefit to the product, its users or the team) when the evidence shows it. Credit '
+         'initiative and help to colleagues where true. '
          'If little was done, say that honestly with the reason given. Aim for 350-480 characters when the evidence '
-         'has enough detail; never pad with generic filler. Never invent work, outcomes, people or blockers.')
+         'has enough detail; never pad with generic filler. Never invent work, outcomes, numbers, people or blockers, '
+         'and never overstate: "worked on" or "investigated" for anything not shown as finished.')
 FORBIDDEN = ("file names, extensions, folder or repository names, paths, commit hashes, branch names, "
-             "phrases like 'modified X file' or 'committed changes', and ticket numbers inside the text")
+             "phrases like 'modified X file' or 'committed changes', ticket numbers inside the text, and any work on "
+             "the ACE timesheet assistant or ACE portal automation itself (it is never task work)")
 
 
 def find_daily_note(day: date, folder: Path) -> str | None:
@@ -123,10 +133,18 @@ def work_files(files: list[dict], day: date, root: Path, per_group: int = 15) ->
 
 
 def day_context(day: date, user_notes: str | None, fallback_tickets) -> dict:
-    root = scan_root()
+    roots = scan_roots()
+    root = roots[0]
     entry = read_json(CACHE, {}).get(day.isoformat()) or {}
-    tickets, ticket_warning = load_user_tickets(fallback_tickets)
-    return {
+    # The sources are independent and mostly wait on disk, git or the mail server, so read them side by side.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        commits = pool.submit(scan_git_activity, day.isoformat(), roots)
+        files = [pool.submit(lambda r: work_files(scan_project_files(day, r, limit=2000), day, r), r) for r in roots]
+        extra = {key: pool.submit(collect, day) for key, collect in (
+            ('aiSessions', work_context.ai_sessions), ('emails', work_context.emails),
+            ('browsing', work_context.browser_history), ('recentDocuments', work_context.recent_documents))}
+        tickets, ticket_warning = load_user_tickets(fallback_tickets)
+    return fit_budget({
         'date': day.isoformat(),
         'isWorkingDay': is_working_day(day),
         'workplace': workplace(day),
@@ -134,13 +152,47 @@ def day_context(day: date, user_notes: str | None, fallback_tickets) -> dict:
         'onLeave': day.isoformat() in leave_days(),
         'userNotes': user_notes or None,
         'dailyNote': find_daily_note(day, root / 'my task updates'),
-        'commits': [c for c in scan_git_activity(day.isoformat(), [root])
-                    if c['is_user'] and not _excluded(Path(c['repoPath']))],
-        'files': work_files(scan_project_files(day, root, limit=2000), day, root),
-        'candidateTickets': [t.model_dump(mode='json') for t in rank_for_day(tickets, day)],
+        'commits': [c for c in commits.result() if c['is_user'] and not _excluded(Path(c['repoPath']))],
+        'files': sorted((group for f in files for group in f.result()), key=lambda g: g['firstTime'])[:40],
+        **{key: future.result() for key, future in extra.items()},
+        'candidateTickets': [ticket_brief(t) for t in rank_for_day(tickets, day)],
         'ticketWarning': ticket_warning,
         'rules': {'descriptionMaxChars': 480, 'descriptionMinChars': 40, 'voice': VOICE, 'forbidden': FORBIDDEN},
-    }
+    })
+
+
+def ticket_brief(ticket) -> dict:
+    """Only what matching needs; empty, false and repeated default fields are left out (get_ticket has the rest)."""
+    data = ticket.model_dump(mode='json', exclude={'module', 'taskType'})
+    if len(data['description']) > TICKET_CHARS:
+        data['description'] = data['description'][:TICKET_CHARS].rstrip() + '…'
+    return {key: value for key, value in data.items() if value not in (None, False, '')}
+
+
+TICKET_CHARS = 200  # enough to recognise the work; get_ticket returns the full text
+
+
+# Claude Code stores a large tool result in a file the agent cannot open (seen at ~58,000 characters; ~42,000 was
+# fine), so the context (sent as indented JSON, plus about 6,000 characters of instructions) stays under this size.
+CONTEXT_BUDGET = 40_000
+
+
+def _size(context: dict) -> int:
+    return len(json.dumps(context, indent=2, ensure_ascii=False))
+
+
+def fit_budget(context: dict, budget: int = CONTEXT_BUDGET) -> dict:
+    """Trims the weakest evidence first until the context fits: browsing, recent documents, then AI prompts."""
+    # (list, how many items to keep), weakest first. Each session keeps its title, project and times.
+    cuts = [('browsing', 15), ('recentDocuments', 10), ('prompts', 4), ('browsing', 0), ('recentDocuments', 0),
+            ('prompts', 2), ('candidateTickets', 30), ('prompts', 0)]
+    for key, keep in cuts:
+        if _size(context) <= budget:
+            break
+        lists = [s['prompts'] for s in context['aiSessions']] if key == 'prompts' else [context[key]]
+        for items in lists:
+            del items[keep:]
+    return context
 
 
 def skip_reason(day: date) -> str | None:

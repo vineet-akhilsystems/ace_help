@@ -36,3 +36,20 @@ def test_build_day_plan_humanizes():
                                  ticket=None, reason=None, evidence='x', durationMinutes=None)]
     desc = planner.build_day_plan(date(2026,10,26), items, []).tasks[0].description
     assert '.py' not in desc and '3f9a2c1b' not in desc
+
+
+def test_humanize_keeps_punctuation_and_adds_no_control_characters():
+    assert planner.humanize('I updated the api , then tested.') == 'I updated the api, then tested.'
+    assert planner.humanize('I fixed the screen in app.py , and tested it with .') == 'I fixed the screen, and tested it.'
+    assert planner.humanize('I worked with the team in Delhi.') == 'I worked with the team in Delhi.'
+    assert not any(ord(ch) < 32 for ch in planner.humanize('I ran it in run.py , then with . and to .'))
+
+
+def test_backend_source_has_no_hidden_control_characters():
+    # A regex like r'\b' typed through a shell can turn into a raw backspace byte and silently stop matching.
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    files = [p for folder in ('backend', 'tests') for p in (root / folder).rglob('*.py')]
+    files += [*(root / 'agent').rglob('*.md'), *(root / '.claude' / 'skills').rglob('*.md'), root / 'CLAUDE.md']
+    bad = [str(p.relative_to(root)) for p in files if any(b < 32 and b not in (9, 10, 13) for b in p.read_bytes())]
+    assert bad == []

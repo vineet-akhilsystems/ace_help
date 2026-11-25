@@ -2,7 +2,7 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-from backend.services.safe_fs import _git, is_excluded
+from backend.services.safe_fs import _git, is_excluded, scan_roots
 
 
 def get_scan_roots() -> list[Path]:
@@ -13,7 +13,7 @@ def get_scan_roots() -> list[Path]:
     downloads = user_home / 'Downloads'
     akhil = desktop / 'akhil_system'
 
-    for p in [akhil, desktop, downloads]:
+    for p in [akhil, desktop, downloads, *scan_roots()]:
         if p.exists() and p not in roots:
             roots.append(p)
     return roots

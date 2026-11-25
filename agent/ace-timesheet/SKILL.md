@@ -1,6 +1,6 @@
 ---
 name: ace-timesheet
-description: Draft the user's ACE daily timesheet for a date from their real work (notes, files, commits) and send it to the ACE assistant for review. Use when asked to fill or draft ACE, the timesheet or the daily task report for a day.
+description: Draft the user's ACE daily timesheet for a date from their real work (notes, files, commits, AI sessions, email) and send it to the ACE assistant for review. Use when asked to fill or draft ACE, the timesheet or the daily task report for a day.
 ---
 
 # Draft an ACE timesheet day
@@ -19,6 +19,18 @@ delete files, and never try to open ACE.
    - `userNotes` (what the user typed or said) and `dailyNote` (their own note for the day) are the most trusted.
      Every item there is a real task, including meetings, reviews and guiding colleagues. If the notes already
      explain the day's tasks, draft directly; do not browse unrelated projects to add detail.
+   - `aiSessions` are the user's own requests to AI coding assistants (Claude, Codex, Antigravity) that day, per
+     project, with a session `title` and times. They show what the user was working on, including debugging,
+     research and investigation that left no commit. A request is not proof it was finished: say "worked on" or
+     "investigated" unless commits, files or later prompts show it was done. Times marked "(after midnight)" are
+     late work that still belongs to this day. A session with `project: null` was started outside any project
+     folder: these are often PC chores or personal questions (formatting a drive, freeing disk space, tool
+     settings); include one only when its title or prompts are clearly about the user's work projects.
+   - `emails` show meetings, interviews, reviews and coordination (invites, replies, feedback requests). An
+     invite or a thank-you for an interview is evidence the meeting happened; a plain notification is not work.
+   - `browsing` (page titles) and `recentDocuments` (documents opened) are weak, supporting evidence only. Use
+     them to add detail to a task found elsewhere, or to recognise research for a task. Never make a task from
+     browsing alone, and ignore social, chat and entertainment sites.
    - `commits` and `files` show what changed that day. Open the real work to understand it: `git_log` and
      `git_show` with a commit's `repoPath` and `hash`, `read_file` and `list_dir` for files and folders. Look at
      enough to know *what* the work was (feature, screen, API, bug, report, document), not every line.
@@ -36,6 +48,9 @@ delete files, and never try to open ACE.
    ticket. A wrong ticket is worse than none. Never put the ticket number in the description text.
 5. Write each description following `rules.voice` from the context: first person, past tense, plain English, full
    sentences. Say what the ask was, what I did, where it stands, and any blocker, using only what the evidence shows.
+   These entries are the user's record of contribution for appraisals and salary reviews: show what they owned,
+   with specific verbs (designed, built, fixed, investigated, reviewed, guided), and why it matters to the product,
+   its users or the team when the evidence shows it. Never overstate or invent results.
    Aim for 350–480 characters when there is enough detail; minimum 40, maximum 480. Never write anything listed in
    `rules.forbidden` (file names, paths, repo names, commit hashes, "modified X file"). Never invent people,
    outcomes or blockers.
@@ -47,5 +62,6 @@ delete files, and never try to open ACE.
 8. Finish with two lines: how many tasks you drafted and which tickets you attached. Tell the user to review it
    in the ACE assistant.
 
-If you find no notes, no commits and no meaningful file changes for the date, do not submit anything. Reply
+If you find no notes, no commits, no meaningful file changes, no work AI sessions and no work emails for the
+date, do not submit anything. Reply
 "No work found for <date>" so the user can dictate the day instead.

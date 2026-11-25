@@ -26,8 +26,8 @@ def humanize(text):
     for pattern in (WINDOWS_PATH, FILE_REFERENCE, UNIX_PATH, COMMIT_HASH):
         text = pattern.sub('', text)
     text = re.sub(r'\(\s*[,;]?\s*\)', '', text)            # emptied brackets
-    text = re.sub(r'(?:in|and|to|from|with)\s+(?=(?:and|in|with|to)|[,.;])', '', text)  # dangling joiners
-    text = re.sub(r'\s+([,.;:])', r'', text)
+    text = re.sub(r'\b(?:in|and|to|from|with)\s+(?=(?:and|in|with|to)\b|[,.;])', '', text)  # dangling joiners
+    text = re.sub(r'\s+([,.;:])', r'\1', text)
     text = re.sub(r'([,;])(?=[,.;])', '', text)
     return re.sub(r'\s{2,}', ' ', text).strip()
 

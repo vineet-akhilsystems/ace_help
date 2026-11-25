@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {api} from './api';
-import {taskIssues, snapOption, markDone, completionIssues, aceTask, groupIssues, TASK_REQUIRED} from './plan';
+import {taskIssues, snapOption, markDone, completionIssues, aceTask, groupIssues, TASK_REQUIRED, syncStatusNote, STATUS_NOTES} from './plan';
 import {useRecorder} from './recorder';
 import {readStored, writeStored} from './agent';
 
@@ -19,7 +19,10 @@ function blankTask(defaults) {
   const due = new Date(); due.setDate(due.getDate() + 1); due.setHours(18, 0, 0, 0);
   const pad = n => String(n).padStart(2, '0');
   return {taskType:defaults.taskType||'', priority:defaults.priority||'', client:defaults.client||'', module:defaults.module||'',
-    frdNature:'', status:defaults.status||'Open', effortDays:1, keyword:'', description:'', clientRemarks:'.', employeeRemarks:'.',
+    frdNature:'', status:defaults.status||'Open', effortDays:1, keyword:'', description:'',
+    clientRemarks:'No remarks from the client; this new requirement was identified and raised proactively from our side.',
+    employeeRemarks:'I took ownership of this work from our side; the full scope of what I did is in the description. '
+      + ((defaults.status || 'Open') === 'Completed' ? STATUS_NOTES.done : STATUS_NOTES.open),
     targetDate:`${due.getFullYear()}-${pad(due.getMonth()+1)}-${pad(due.getDate())}T18:00`, warnings:[], source:null};
 }
 
@@ -137,7 +140,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
     if (missing.length) setError(`No saved ticket found yet for task ${missing.join(', ')}. Click Save & Leave Open in its ACE tab, then link again.`);
   });
   const setPick = value => setTasks(ts => ts.map(t => finished(t) ? t : {...t, pick:value}));
-  const update = (i, change) => setTasks(ts => ts.map((t, j) => j === i ? snapAll({...t, ...change}) : t));
+  const update = (i, change) => setTasks(ts => ts.map((t, j) => j === i ? syncStatusNote(snapAll({...t, ...change})) : t));
   const effective = {...OWN_WORK, ...Object.fromEntries(Object.entries(defaults).filter(([, v]) => v))};
   const blankFields = Object.keys(TASK_REQUIRED).filter(f => effective[f] && tasks.some(t => !finished(t) && !t[f]));
   const fillBlanks = () => setTasks(ts => ts.map(t => finished(t) ? t : snapAll({...t,

@@ -36,3 +36,40 @@ def test_rank_puts_open_and_near_dates_first():
                                  assignedOn=date(2026, 1, 1)))
     ranked = ut.rank_for_day(tickets, date(2026, 10, 3))
     assert [t.ticket for t in ranked] == ['ASPL-160000', 'ASPL-170002', 'ASPL-172905']
+
+
+def test_qa_approved_tickets_rank_after_open_ones():
+    from datetime import date
+    from backend.services.user_tickets import UserTicket, rank_for_day
+    approved = UserTicket(ticket='ASPL-173238', description='Speech routing', status='QA Approved',
+                          assignedOn=date(2026, 11, 18))
+    open_one = UserTicket(ticket='ASPL-174682', description='Auto assign', status='Open', assignedOn=date(2026, 10, 1))
+    assert [t.ticket for t in rank_for_day([approved, open_one], date(2026, 11, 19))] == ['ASPL-174682', 'ASPL-173238']
+
+
+def test_load_reads_the_database_once_within_the_cache_time(monkeypatch, tmp_path):
+    package = tmp_path / 'ace_mcp' / 'ace'
+    package.mkdir(parents=True)
+    (package / '__init__.py').write_text('', encoding='utf-8')
+    (package / 'tools.py').write_text(
+        'CALLS = []\n'
+        'def search_tickets(limit):\n'
+        '    CALLS.append(limit)\n'
+        "    return {'rows': [{'ASPL#': 'ASPL-174682', 'Description': 'Auto assign', 'Employee Name': 'Vineet Kukreti',"
+        " 'ASPL Status': 'Open'}]}\n", encoding='utf-8')
+    monkeypatch.setenv('ACE_MCP_PATH', str(tmp_path / 'ace_mcp'))
+    monkeypatch.setenv('ACE_ASSIGNEE', 'Vineet Kukreti')
+    monkeypatch.setattr(ut, '_cache', {})
+    monkeypatch.setattr(__import__('sys'), 'path', list(__import__('sys').path))  # undo the loader's path insert
+    monkeypatch.delitem(__import__('sys').modules, 'ace', raising=False)
+    monkeypatch.delitem(__import__('sys').modules, 'ace.tools', raising=False)
+
+    first, warning = ut.load_user_tickets([])
+    second, _ = ut.load_user_tickets([])
+
+    from ace import tools
+    assert warning is None and [t.ticket for t in first] == [t.ticket for t in second] == ['ASPL-174682']
+    assert tools.CALLS == [5000]
+    monkeypatch.setattr(ut, 'CACHE_SECONDS', 0)
+    ut.load_user_tickets([])
+    assert tools.CALLS == [5000, 5000]

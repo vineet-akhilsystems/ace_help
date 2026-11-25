@@ -105,6 +105,7 @@ class Suggestion(StrictModel):
     effortDays: float | None = None
     keyword: str
     description: str
+    employeeRemarks: str | None = None
     existingTicket: str | None = None
     workDate: str | None = None
 
@@ -169,6 +170,48 @@ def work_day(text, today):
     return day.isoformat() if day <= today else None
 
 
+# The remarks on the user's own tickets are their record of work (appraisals, increments): they say who raised the
+# work, what the user owned and why it matters, and where it stands. Only facts; never invented numbers or praise.
+# The status sentences are mirrored in frontend/src/plan.js (STATUS_NOTES), which swaps them when the status changes.
+STATUS_DONE = 'Status: completed and delivered from my side.'
+STATUS_OPEN = 'Status: in progress from my side.'
+
+
+def client_remark(task_type):
+    """Client Remarks for the user's own tickets: the client said nothing because we raised the work ourselves."""
+    kind = key(task_type)
+    if kind == 'bug':
+        return 'No remarks from the client; this issue was identified and raised proactively from our side.'
+    if kind == 'new requirement':
+        return 'No remarks from the client; this new requirement was identified and raised proactively from our side.'
+    return 'No remarks from the client; this work was identified and raised proactively from our side.'
+
+
+def status_note(status):
+    return STATUS_DONE if key(status) == 'completed' else STATUS_OPEN
+
+
+def employee_remark(contribution='', module='', work_date=None, status='Open'):
+    """Employee Remarks: what I owned and why it matters (agent-written, else a plain ownership line), then status."""
+    contribution = remark_text(contribution)
+    if not contribution:
+        product = f' for the {normalize(module)} product' if module and normalize(module) else ''
+        when = ''
+        if work_date:
+            day = datetime.strptime(work_date, '%Y-%m-%d')
+            when = f' on {day:%a}, {day.day} {day:%b %Y}'
+        contribution = (f'I took ownership of this work from our side{product} and worked on it{when}; '
+                        'the full scope of what I did is in the description.')
+    return f'{contribution} {status_note(status)}'
+
+
+def remark_text(text):
+    """An agent-written remark kept only when it is real text, without file names, paths or hashes."""
+    from backend.services.planner import humanize
+    text = humanize(' '.join(str(text or '').split()))[:1000].strip()
+    return text if len(text) > 3 else ''
+
+
 def next_working_day(day):
     day += timedelta(days=1)
     while not is_working_day(day):
@@ -195,7 +238,15 @@ async def make_task_drafts(transcript, defaults, today, on_progress=None, agent=
         'effortDays: number only when stated (hours ÷ 8), else null. '
         'keyword: 2–4 word search keyword, at most 25 characters including spaces. description: the most important field — a clear, complete, professional '
         'English description of the work or problem: what it is, where in the product, and what was or must be done, '
-        'using only facts from the notes.\n'
+        'using only facts from the notes. These tickets are the developer\'s record of work for appraisals, so also '
+        'say why the work matters (the purpose or benefit to the product or its users) when the notes show it; no '
+        'invented results or numbers. '
+        'employeeRemarks: the developer\'s own record of this work, read later in performance reviews: 1–2 '
+        'sentences in the first person from our side ("I" / "we"), saying what I owned and did (e.g. designed, '
+        'built, investigated, fixed) and why it matters to the product or its users, plus anything still pending. '
+        'Use only what the notes support: no invented numbers, results or praise, do not repeat the description '
+        'word for word, do not state whether it is completed (a status line is added separately), and no file '
+        'names, paths or commit hashes; null when the notes give nothing to say.\n'
         + lists + '\n\nNOTES:\n' + transcript.strip())
     mine = {t.ticket: t for t in existing}
     if mine:
@@ -246,8 +297,10 @@ async def make_task_drafts(transcript, defaults, today, on_progress=None, agent=
             warnings.append('Effort not stated; set to 1 day.')
         drafts.append({**values, 'targetDate': target, 'effortDays': effort,
                        'keyword': short_keyword(s.keyword), 'description': s.description.strip()[:4000],
-                       # You want only "." in both remarks; the description carries the detail.
-                       'clientRemarks': '.', 'employeeRemarks': '.',
+                       # Own work: the client gave no remarks; Employee Remarks is our side's note.
+                       'clientRemarks': client_remark(values['taskType']),
+                       'employeeRemarks': employee_remark(s.employeeRemarks, values['module'], worked,
+                                                          values['status']),
                        'source': s.source, 'warnings': warnings,
                        'existingTicket': s.existingTicket if s.existingTicket in mine else None,
                        'workDate': worked})
@@ -293,7 +346,10 @@ def ticket_drafts_for_timesheet(days, form, today):
             drafts.append({**values, 'targetDate': due, 'workDate': day.date.isoformat(),
                            'effortDays': max(0.25, round(row.minutes / 480 * 4) / 4),
                            'keyword': keywords(description), 'description': description,
-                           'clientRemarks': '.', 'employeeRemarks': '.', 'source': None, 'warnings': warnings,
+                           'clientRemarks': client_remark(values['taskType']),
+                           'employeeRemarks': employee_remark('', values['module'], day.date.isoformat(),
+                                                              values['status']),
+                           'source': None, 'warnings': warnings,
                            'link': {'date': day.date.isoformat(), 'index': row.index}})
     if len(drafts) > 30:
         raise ValueError('More than 30 untagged tasks. Create tickets for fewer days at a time.')

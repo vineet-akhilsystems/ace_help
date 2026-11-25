@@ -24,7 +24,8 @@ before anything reaches ACE, and ACE gets **saved only for tickets the user tick
 | Effort (`txtEfforts`) | days; from time spent (minutes ÷ 480, min 0.25) or size |
 | Keyword (`txtKeyword`) | 2–3 words, comma separated, **≤ 25 characters** (ACE silently cuts longer text) |
 | Description (`txtNote`) | the field that matters: clear, complete, factual — what, where in the product, what was/must be done. ACE sets no maxLength; the app caps it at 4000 chars |
-| Client Remarks (`TextBox1`), Employee Remarks (`txtEmployeeRemarks`) | exactly `.` |
+| Client Remarks (`TextBox1`) | `client_remark`: the client gave none because we raised the work ourselves — New Requirement → "No remarks from the client; this new requirement was identified and raised proactively from our side." (Bug / other types have their own wording) |
+| Employee Remarks (`txtEmployeeRemarks`) | The user's record of work for appraisals (`employee_remark`): 1–2 first-person sentences on what they owned and why it matters (agent-written from the notes; only facts, no invented numbers or praise; fallback "I took ownership of this work from our side for the <module> product …"), then a status sentence `STATUS_OPEN` / `STATUS_DONE` that `plan.js` `syncStatusNote` swaps when the status changes |
 | Assign To (`chlstEmployee` checkbox) | `ACE_ASSIGNEE` (default `Vineet Kukreti`) ticked |
 
 Working days are Monday–Saturday; only Sunday is off.

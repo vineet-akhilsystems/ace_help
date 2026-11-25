@@ -1,12 +1,13 @@
 """The user's own ACE tickets (assigned to or completed by them) from the ace_mcp reporting database."""
 import sys
+import time
 from datetime import date, datetime
 from pathlib import Path
 from pydantic import Field
 from backend.app_models import StrictModel
 from backend.config import ROOT, setting
 
-DONE_STATES = {'completed', 'delivered', 'verified', 'closed'}
+DONE_STATES = {'completed', 'delivered', 'verified', 'closed', 'qa approved'}
 FALLBACK_WARNING = 'ACE ticket database unavailable; using your scraped Assigned list.'
 
 
@@ -52,7 +53,15 @@ def rows_to_user_tickets(rows: list[dict], assignee: str) -> list[UserTicket]:
     return tickets
 
 
+CACHE_SECONDS = 300
+_cache: dict = {}
+
+
 def load_user_tickets(fallback) -> tuple[list[UserTicket], str | None]:
+    # One read of the reporting database takes ~30 s; a draft run asks for it for the context and every ticket check.
+    cached = _cache.get('tickets')
+    if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+        return list(cached[1]), None
     path = Path(setting('ACE_MCP_PATH') or ROOT.parent / 'ace_mcp')
     try:
         if not (path / 'ace' / 'tools.py').exists():
@@ -61,7 +70,9 @@ def load_user_tickets(fallback) -> tuple[list[UserTicket], str | None]:
             sys.path.insert(0, str(path))
         from ace import tools
         rows = tools.search_tickets(limit=5000)['rows']
-        return rows_to_user_tickets(rows, setting('ACE_ASSIGNEE', 'Vineet Kukreti')), None
+        tickets = rows_to_user_tickets(rows, setting('ACE_ASSIGNEE', 'Vineet Kukreti'))
+        _cache['tickets'] = (time.monotonic(), tickets)
+        return list(tickets), None
     except Exception:
         return [UserTicket(ticket=t.ticket, description=t.description, module=t.module,
                            taskType=t.taskType, status=t.status) for t in fallback], FALLBACK_WARNING

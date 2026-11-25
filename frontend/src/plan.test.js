@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {total,validation,tagTask,taskIssues,adjustLongDay,snapOption,ticketlessRows,applyTicketLinks,ideaNotes,markDone,completionIssues,aceTask,groupIssues} from './plan';
+import {total,validation,tagTask,taskIssues,adjustLongDay,snapOption,ticketlessRows,applyTicketLinks,ideaNotes,markDone,completionIssues,aceTask,groupIssues,syncStatusNote,STATUS_NOTES} from './plan';
 describe('editable preview validation',()=>{
   const tasks=[{description:'Work',start:'09:45',end:'14:30'},{description:'More work',start:'14:30',end:'19:00'}];
   it('computes the displayed total',()=>expect(total(tasks)).toBe('09:15'));
@@ -81,6 +81,14 @@ describe('tickets from ticket ideas',()=>{
     expect(markDone({status:'Open',targetDate:'2026-10-29T18:00'},true,statuses)).toEqual({status:'Completed',done:true,targetDate:'2026-10-29T18:00'});
     expect(markDone({status:'Completed'},false,statuses)).toEqual({status:'Open',done:false});
     expect(completionIssues([{askDone:true,done:null},{askDone:true,done:false},{}])).toEqual(['Task 1: answer "Have you completed this?"']);
+  });
+  it('keeps the status sentence of the employee remark in step with the status',()=>{
+    const statuses=['Open','Working','Completed'];
+    const open = {status:'Open', employeeRemarks:'I built the alert view. '+STATUS_NOTES.open};
+    const done = markDone(open,true,statuses);
+    expect(done.employeeRemarks).toBe('I built the alert view. Status: completed and delivered from my side.');
+    expect(markDone(done,false,statuses).employeeRemarks).toBe(open.employeeRemarks);
+    expect(syncStatusNote({status:'Completed', employeeRemarks:'My own words.'}).employeeRemarks).toBe('My own words.');
   });
 });
 describe('selected tickets',()=>{

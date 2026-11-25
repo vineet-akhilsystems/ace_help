@@ -2,8 +2,17 @@ import os
 import subprocess
 from datetime import date, datetime
 from pathlib import Path
+import pytest
 from backend.services import agent_context as ac
+from backend.services import work_context
 from backend.services.activity_gatherer import scan_git_activity
+
+
+@pytest.fixture(autouse=True)
+def no_personal_sources(monkeypatch):
+    # Day context tests must never read this PC's real AI sessions, mail or browser history.
+    for name in ('ai_sessions', 'emails', 'browser_history', 'recent_documents'):
+        monkeypatch.setattr(work_context, name, lambda day: [])
 
 
 def test_find_daily_note_formats(tmp_path):
@@ -30,14 +39,15 @@ def test_scan_project_files_skips_secrets_and_vendor(tmp_path):
 def test_day_context_flags_filled_and_sunday(monkeypatch, tmp_path):
     monkeypatch.setattr(ac, 'read_json', lambda path, default: {'2026-10-26': {'rows': 3, 'minutes': 560}})
     monkeypatch.setattr(ac, 'leave_days', lambda: set())
-    monkeypatch.setattr(ac, 'scan_root', lambda: tmp_path)
+    monkeypatch.setattr(ac, 'scan_roots', lambda: [tmp_path])
     monkeypatch.setattr(ac, 'load_user_tickets', lambda fallback: ([], None))
     filled = ac.day_context(date(2026, 10, 26), 'my notes', [])
     assert filled['alreadyFilled'] and filled['isWorkingDay'] and filled['userNotes'] == 'my notes'
     sunday = ac.day_context(date(2026, 10, 25), None, [])
     assert not sunday['isWorkingDay'] and not sunday['alreadyFilled']
     assert set(filled) == {'date', 'isWorkingDay', 'workplace', 'alreadyFilled', 'onLeave', 'userNotes', 'dailyNote',
-                           'commits', 'files', 'candidateTickets', 'ticketWarning', 'rules'}
+                           'commits', 'files', 'aiSessions', 'emails', 'browsing', 'recentDocuments',
+                           'candidateTickets', 'ticketWarning', 'rules'}
     assert filled['rules']['descriptionMaxChars'] == 480 and filled['rules']['descriptionMinChars'] == 40
 
 
@@ -85,7 +95,7 @@ def test_work_files_drop_pulled_files_and_group_by_project(tmp_path):
 def test_day_context_keeps_only_own_commits(monkeypatch, tmp_path):
     monkeypatch.setattr(ac, 'read_json', lambda path, default: {})
     monkeypatch.setattr(ac, 'leave_days', lambda: set())
-    monkeypatch.setattr(ac, 'scan_root', lambda: tmp_path)
+    monkeypatch.setattr(ac, 'scan_roots', lambda: [tmp_path])
     monkeypatch.setattr(ac, 'load_user_tickets', lambda fallback: ([], None))
     monkeypatch.setattr(ac, 'scan_git_activity', lambda day, roots: [
         {'repo': 'a', 'repoPath': str(tmp_path / 'a'), 'is_user': True, 'message': 'mine'},
@@ -114,7 +124,7 @@ def test_assistant_project_is_never_reported(monkeypatch, tmp_path):
     assert all('ace_portal_automation' not in p for p in paths) and any(p.endswith('work.md') for p in paths)
     monkeypatch.setattr(ac, 'read_json', lambda path, default: {})
     monkeypatch.setattr(ac, 'leave_days', lambda: set())
-    monkeypatch.setattr(ac, 'scan_root', lambda: tmp_path)
+    monkeypatch.setattr(ac, 'scan_roots', lambda: [tmp_path])
     monkeypatch.setattr(ac, 'load_user_tickets', lambda fallback: ([], None))
     monkeypatch.setattr(ac, 'scan_git_activity', lambda day, roots: [
         {'repo': 'ace_portal_automation', 'repoPath': str(tool), 'is_user': True, 'message': 'tool work'},
@@ -136,3 +146,42 @@ def test_skip_reason_before_spawning_agent(monkeypatch):
     assert ac.skip_reason(date(2026, 10, 26)) == '2026-10-26 already has entries in ACE; skipped.'
     assert ac.skip_reason(date(2026, 10, 24)) == '2026-10-24 is marked as leave; skipped.'
     assert ac.skip_reason(date(2026, 10, 23)) is None
+
+
+def test_context_is_trimmed_weakest_first_to_fit_the_tool_result_limit():
+    session = {'tool': 'Claude', 'title': 'Auto assign', 'prompts': [{'time': '10:00', 'text': 'p' * 200}] * 8}
+    context = {'browsing': [{'title': 'b' * 100}] * 40, 'recentDocuments': [{'name': 'd' * 100}] * 40,
+               'aiSessions': [dict(session, prompts=list(session['prompts'])) for _ in range(10)],
+               'candidateTickets': [{'ticket': 'ASPL-1', 'description': 't' * 100}] * 58}
+    untouched = ac.fit_budget(json_copy(context), budget=10 ** 6)
+    assert untouched == context
+
+    fitted = ac.fit_budget(json_copy(context), budget=25_000)
+    assert ac._size(fitted) <= 25_000
+    # Browsing and recent documents are cut before any AI prompt; tickets stay whole.
+    assert len(fitted['browsing']) == 15 and len(fitted['recentDocuments']) == 10
+    assert all(len(s['prompts']) == 4 and s['title'] == 'Auto assign' for s in fitted['aiSessions'])
+    assert len(fitted['candidateTickets']) == 58
+
+    tight = ac.fit_budget(json_copy(context), budget=12_000)
+    assert ac._size(tight) <= 12_000
+    assert tight['browsing'] == [] and tight['recentDocuments'] == []
+    assert all(len(s['prompts']) <= 2 for s in tight['aiSessions'])
+
+
+def json_copy(value):
+    import json
+    return json.loads(json.dumps(value))
+
+
+def test_ticket_brief_keeps_only_what_matching_needs():
+    from backend.services.user_tickets import UserTicket
+    ticket = UserTicket(ticket='ASPL-174682', description='Auto-assign design', module='Augastam ai',
+                        taskType='New Requirement', status='Open')
+    assert ac.ticket_brief(ticket) == {'ticket': 'ASPL-174682', 'description': 'Auto-assign design', 'status': 'Open'}
+
+
+def test_ticket_brief_shortens_long_descriptions():
+    from backend.services.user_tickets import UserTicket
+    brief = ac.ticket_brief(UserTicket(ticket='ASPL-173238', description='word ' * 100, status='Delivered'))
+    assert len(brief['description']) <= ac.TICKET_CHARS + 1 and brief['description'].endswith('…')

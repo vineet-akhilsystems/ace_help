@@ -118,3 +118,11 @@ def test_agent_cannot_submit_another_date(monkeypatch):
         response = client.post('/agent/submit', json=draft(day='2026-10-26').model_dump(mode='json'), headers=HEADERS)
     assert response.status_code == 422 and 'do not submit another date' in response.json()['detail']
     assert run.rejects == 1
+
+
+def test_work_on_this_assistant_is_rejected():
+    text = ('I checked that every branch was pushed, including the one in the ACE portal automation project, '
+            'before copying my work to another system.')
+    plan, errors = ad.accept_draft(draft({'description': text, 'ticket': None, 'evidence': 'session'}), MINE, context())
+    assert plan is None and errors == ['Task 1: work on the ACE timesheet assistant (ACE portal automation) is never '
+                                       'task work; remove it from this task, or drop the task.']

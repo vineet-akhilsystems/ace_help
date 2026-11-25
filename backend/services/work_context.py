@@ -1,0 +1,417 @@
+"""Extra evidence of a day's work beyond files and commits: AI coding sessions, email, browser history and
+recently opened documents. Every collector is best effort: a missing or unreadable source gives an empty list.
+
+Turn sources off with AGENT_CONTEXT_SOURCES (comma list of claude, codex, antigravity, email, browser, recent).
+"""
+import asyncio
+import json
+import os
+import re
+import shutil
+import sqlite3
+import tempfile
+from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlparse
+
+from backend.config import ROOT, setting
+from backend.services.safe_fs import is_excluded
+
+SOURCES = ('claude', 'codex', 'antigravity', 'email', 'browser', 'recent')
+HOME = Path(os.path.expanduser('~'))
+PROMPT_CHARS = 300
+PROMPTS_PER_SESSION = 8
+SESSIONS_MAX = 25
+# The assistant's own drafting runs, and automated harness prompts, are not the user's work.
+OWN_RUN = re.compile(r'^Draft my ACE timesheet', re.I)
+# This assistant is never the user's work, even when a prompt from another folder mentions it.
+THIS_APP = re.compile(r'[ _-]?'.join(map(re.escape, re.split(r'[ _-]+', ROOT.name))) + r'|\bACE (timesheet )?assistant\b',
+                      re.I)
+HARNESS = re.compile(r'^\s*(<(environment_context|user_instructions|permissions|system-reminder|local-command|'
+                     r'command-message|INSTRUCTIONS|task-notification|bash-|tool_use_error)|# AGENTS\.md|Base directory for this skill|Caveat:)', re.I)
+SECRET = re.compile(r'(?i)((password|passwd|pwd|passcode|otp|secret|token|api[_-]?key)\s*[:=]?\s*)\S+|'
+                    r'\b(sk|pk|ghp|gho|xox[bp])[-_][A-Za-z0-9_-]{12,}|'
+                    r'\b(?=[A-Za-z0-9+/_-]*\d)(?=[A-Za-z0-9+/_-]*[A-Za-z])[A-Za-z0-9+/_-]{32,}')
+URL = re.compile(r'https?://\S+')
+AUTOMATED_SENDER = re.compile(r'no-?reply|notification|mailer-daemon|postmaster|\b(alerts?|legal|info|news|newsletter|'
+                              r'marketing|promotions?|offers?|updates?|digest|hello|team|billing|support)@', re.I)
+# Chat, social, shopping and entertainment sites are never timesheet evidence.
+PERSONAL_SITES = re.compile(r'(^|\.)(whatsapp|youtube|instagram|facebook|twitter|x|netflix|primevideo|hotstar|spotify|'
+                            r'amazon|flipkart|myntra|swiggy|zomato|reddit|telegram|snapchat|pinterest|cricbuzz)\.\w', re.I)
+# Work after midnight usually continues the previous day: a work day runs from this hour to the same hour next day.
+DAY_START_HOUR = 5
+
+
+def enabled(source: str) -> bool:
+    chosen = setting('AGENT_CONTEXT_SOURCES', ','.join(SOURCES))
+    return source in {s.strip().lower() for s in chosen.split(',')}
+
+
+def clean(text: str, limit: int = PROMPT_CHARS) -> str:
+    text = SECRET.sub(lambda m: (m.group(1) or '') + '[hidden]', URL.sub('[link]', text or ''))
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text[:limit] + ('…' if len(text) > limit else '')
+
+
+def _local(stamp: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(stamp.replace('Z', '+00:00')).astimezone()
+    except (ValueError, AttributeError):
+        return None
+
+
+def _own_folder(cwd: str) -> bool:
+    if not cwd:
+        return True
+    path = Path(cwd)
+    temp = Path(tempfile.gettempdir())
+    return not (is_excluded(path) or path == temp or temp in path.parents)
+
+
+def work_day(when: datetime) -> date:
+    return (when - timedelta(hours=DAY_START_HOUR)).date()
+
+
+def _clock(when: datetime, day: date) -> str:
+    return when.strftime('%H:%M') + (' (after midnight)' if when.date() > day else '')
+
+
+def _project(cwd: str) -> str | None:
+    """None for sessions started outside any project (home, Desktop, a drive root, system32)."""
+    if not cwd:
+        return None
+    path = Path(cwd)
+    general = {HOME, HOME / 'Desktop', Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32'}
+    if path.parent == path or any(path.resolve() == g.resolve() for g in general):
+        return None
+    return path.name
+
+
+def _session(tool: str, cwd: str, title: str | None, prompts: list[tuple[datetime, str]], day: date) -> dict:
+    prompts.sort()
+    return {'tool': tool, 'project': _project(cwd), 'title': title, 'start': _clock(prompts[0][0], day),
+            'end': _clock(prompts[-1][0], day), 'promptCount': len(prompts),
+            'prompts': [{'time': _clock(t, day), 'text': text} for t, text in prompts[:PROMPTS_PER_SESSION]]}
+
+
+def _recent_files(folder: Path, pattern: str, day: date):
+    start = datetime.combine(day, time()).timestamp()
+    for path in folder.glob(pattern):
+        try:
+            if path.stat().st_mtime >= start:
+                yield path
+        except OSError:
+            continue
+
+
+def _user_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return ' '.join(part.get('text', '') for part in content
+                        if isinstance(part, dict) and part.get('type') in ('text', 'input_text'))
+    return ''
+
+
+def _prompt(text: str) -> str | None:
+    command = re.search(r'<command-name>(/?[\w:-]+)</command-name>.*?(?:<command-args>(.*?)</command-args>)?', text, re.S)
+    if command:
+        text = f'{command.group(1)} {command.group(2) or ""}'
+    if len(text.strip()) < 12 or HARNESS.match(text) or OWN_RUN.match(text) or THIS_APP.search(text):
+        return None
+    return clean(text)
+
+
+def claude_sessions(day: date, base: Path | None = None) -> list[dict]:
+    """Claude Code / Claude desktop sessions: what the user asked, in which project, that day."""
+    base = base or HOME / '.claude' / 'projects'
+    sessions = []
+    for path in _recent_files(base, '*/*.jsonl', day):
+        cwd, title, prompts, skip = '', None, [], False
+        try:
+            with path.open(encoding='utf-8', errors='replace') as handle:
+                for line in handle:
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue
+                    if entry.get('type') == 'ai-title':
+                        title = entry.get('aiTitle') or title
+                    if entry.get('type') != 'user' or entry.get('isMeta') or entry.get('isSidechain'):
+                        continue
+                    cwd = entry.get('cwd') or cwd
+                    if str(entry.get('entrypoint', '')).startswith('sdk'):
+                        skip = True
+                    when = _local(entry.get('timestamp'))
+                    text = _prompt(_user_text((entry.get('message') or {}).get('content')))
+                    if when and work_day(when) == day and text:
+                        prompts.append((when, text))
+        except OSError:
+            continue
+        if prompts and not skip and _own_folder(cwd):
+            sessions.append(_session('Claude', cwd, title, prompts, day))
+    return sessions
+
+
+def codex_sessions(day: date, base: Path | None = None) -> list[dict]:
+    """Interactive Codex sessions (automated `codex exec` runs are skipped)."""
+    base = base or HOME / '.codex' / 'sessions'
+    sessions = []
+    folders = {base / f'{d:%Y}' / f'{d:%m}' / f'{d:%d}' for d in (day - timedelta(days=1), day, day + timedelta(days=1))}
+    for folder in folders:
+        for path in _recent_files(folder, '*.jsonl', day):
+            cwd, prompts, skip = '', [], False
+            try:
+                with path.open(encoding='utf-8', errors='replace') as handle:
+                    for line in handle:
+                        try:
+                            entry = json.loads(line)
+                        except ValueError:
+                            continue
+                        payload = entry.get('payload') or {}
+                        if entry.get('type') == 'session_meta':
+                            cwd = payload.get('cwd') or ''
+                            skip = payload.get('originator') == 'codex_exec' or payload.get('source') == 'exec'
+                        elif payload.get('type') == 'message' and payload.get('role') == 'user':
+                            when = _local(entry.get('timestamp'))
+                            text = _prompt(_user_text(payload.get('content')))
+                            if when and work_day(when) == day and text:
+                                prompts.append((when, text))
+            except OSError:
+                continue
+            if prompts and not skip and _own_folder(cwd):
+                sessions.append(_session('Codex', cwd, None, prompts, day))
+    return sessions
+
+
+def _proto_fields(data: bytes):
+    """Yields (field number, wire type, value) from one protobuf message; stops quietly on bad data."""
+    i = 0
+    while i < len(data):
+        key, i = _varint(data, i)
+        number, wire = key >> 3, key & 7
+        if wire == 0:
+            value, i = _varint(data, i)
+        elif wire == 2:
+            size, i = _varint(data, i)
+            value, i = data[i:i + size], i + size
+        elif wire in (1, 5):
+            value, i = data[i:i + (8 if wire == 1 else 4)], i + (8 if wire == 1 else 4)
+        else:
+            return
+        yield number, wire, value
+
+
+def _varint(data: bytes, i: int) -> tuple[int, int]:
+    result = shift = 0
+    while True:
+        if i >= len(data):
+            raise ValueError('truncated')
+        byte = data[i]
+        result |= (byte & 0x7F) << shift
+        i += 1
+        if not byte & 0x80:
+            return result, i
+        shift += 7
+
+
+def _strings(data: bytes, depth: int = 0):
+    try:
+        for _, wire, value in _proto_fields(data):
+            if wire != 2 or not value:
+                continue
+            try:
+                text = value.decode('utf-8')
+                if text.isprintable() or '\n' in text:
+                    yield text
+            except UnicodeDecodeError:
+                pass
+            if depth < 6:
+                yield from _strings(value, depth + 1)
+    except ValueError:
+        return
+
+
+def _proto_seconds(data: bytes) -> int | None:
+    """Antigravity step metadata: field 1 is a Timestamp whose field 1 is seconds."""
+    try:
+        for number, wire, value in _proto_fields(data or b''):
+            if number == 1 and wire == 2:
+                for inner, inner_wire, seconds in _proto_fields(value):
+                    if inner == 1 and inner_wire == 0:
+                        return seconds
+    except ValueError:
+        pass
+    return None
+
+
+ANTIGRAVITY_USER_STEP = 14
+
+
+def antigravity_sessions(day: date, base: Path | None = None) -> list[dict]:
+    """Antigravity conversations: the user's typed requests (step type 14) on that day."""
+    base = base or HOME / '.gemini' / 'antigravity' / 'conversations'
+    sessions = []
+    for path in _recent_files(base, '*.db', day):
+        prompts = []
+        try:
+            db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+            try:
+                rows = db.execute('select metadata, step_payload from steps where step_type = ?',
+                                  (ANTIGRAVITY_USER_STEP,)).fetchall()
+            finally:
+                db.close()
+        except sqlite3.Error:
+            continue
+        for metadata, payload in rows:
+            seconds = _proto_seconds(metadata)
+            if seconds is None:
+                continue
+            when = datetime.fromtimestamp(seconds)
+            words = [s for s in _strings(payload or b'') if ' ' in s and not re.fullmatch(r'[\w-]{36}', s)]
+            text = _prompt(max(words, key=len)) if words else None
+            if work_day(when) == day and text:
+                prompts.append((when, text))
+        if prompts:
+            sessions.append(_session('Antigravity', '', None, prompts, day))
+    return sessions
+
+
+def ai_sessions(day: date) -> list[dict]:
+    found = []
+    for source, collect in (('claude', claude_sessions), ('codex', codex_sessions),
+                            ('antigravity', antigravity_sessions)):
+        if enabled(source):
+            try:
+                found += collect(day)
+            except Exception:  # a changed log format must never break drafting
+                continue
+    # 'after midnight' times sort after the day's own ones.
+    return sorted(found, key=lambda s: ('after' in s['start'], s['start']))[:SESSIONS_MAX]
+
+
+# ---- Email (through the akhil-email MCP server already set up on this PC) ----
+
+def email_python() -> Path:
+    return Path(setting('AGENT_EMAIL_PYTHON', str(HOME / 'AppData' / 'Roaming' / 'uv' / 'tools' / 'akhil-email-mcp'
+                                                   / 'Scripts' / 'python.exe')))
+
+
+async def _search_mail(arguments: dict) -> list[dict]:
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    server = StdioServerParameters(command=str(email_python()), args=['-m', 'akhil_email_mcp', 'serve'])
+    emails, offset = [], 0
+    with open(os.devnull, 'w') as quiet:
+        async with stdio_client(server, errlog=quiet) as (read, write):
+            async with ClientSession(read, write) as client:
+                await client.initialize()
+                for _ in range(3):
+                    result = await client.call_tool('search_emails', arguments | {'offset': offset})
+                    data = json.loads(result.content[0].text) if result.content else {}
+                    emails += data.get('emails') or []
+                    offset = data.get('next_offset')
+                    if not offset:
+                        break
+    return emails
+
+
+def _mail_time(text: str) -> datetime | None:
+    from email.utils import parsedate_to_datetime
+    try:
+        return parsedate_to_datetime(text).astimezone()
+    except (TypeError, ValueError):
+        return None
+
+
+def emails(day: date, search=None) -> list[dict]:
+    """Mail sent and received that day, without automated notifications."""
+    if not enabled('email') or (search is None and not email_python().exists()):
+        return []
+    arguments = {'folder': 'ALL', 'since': day.isoformat(), 'before': (day + timedelta(days=1)).isoformat(),
+                 'limit': 50}
+    try:
+        found = search(arguments) if search else asyncio.run(asyncio.wait_for(_search_mail(arguments), 60))
+    except Exception:
+        return []
+    result = []
+    for mail in found:
+        when = _mail_time(mail.get('date', ''))
+        if not when or when.date() != day or AUTOMATED_SENDER.search(mail.get('from', '')):
+            continue
+        result.append({'time': when.strftime('%H:%M'),
+                       'direction': 'sent' if 'sent' in str(mail.get('folder', '')).lower() else 'received',
+                       'from': clean(mail.get('from', ''), 80), 'subject': clean(mail.get('subject', ''), 160),
+                       'preview': clean(mail.get('preview', ''), 240),
+                       'attachments': [clean(a, 80) for a in (mail.get('attachments') or [])
+                                       if not re.match(r'image\d+\.', a)][:3]})
+    return sorted(result, key=lambda m: m['time'])[:40]
+
+
+# ---- Chrome history and Windows recent documents ----
+
+CHROME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
+
+
+def _chrome_stamp(moment: datetime) -> int:
+    return int((moment.astimezone(timezone.utc) - CHROME_EPOCH).total_seconds() * 1_000_000)
+
+
+def browser_history(day: date, base: Path | None = None, limit: int = 40) -> list[dict]:
+    """Page titles visited in Chrome that day, grouped by site and title (no full URLs)."""
+    if not enabled('browser'):
+        return []
+    base = base or HOME / 'AppData' / 'Local' / 'Google' / 'Chrome' / 'User Data'
+    start = datetime.combine(day, time()).astimezone()
+    bounds = (_chrome_stamp(start), _chrome_stamp(start + timedelta(days=1)))
+    pages = {}
+    for history in base.glob('*/History'):
+        if history.parent.name in ('System Profile', 'Guest Profile'):
+            continue
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / 'History'
+            try:
+                shutil.copy2(history, copy)  # Chrome keeps the live file locked
+                db = sqlite3.connect(f'file:{copy}?mode=ro', uri=True)
+                try:
+                    rows = db.execute('select u.url, u.title, v.visit_time from visits v join urls u on u.id = v.url '
+                                      'where v.visit_time >= ? and v.visit_time < ?', bounds).fetchall()
+                finally:
+                    db.close()
+            except (OSError, sqlite3.Error):
+                continue
+        for url, title, stamp in rows:
+            site = urlparse(url).hostname or ''
+            if not title or not site or PERSONAL_SITES.search(site) or title.strip().lower() == 'new tab':
+                continue
+            key = (site, title)
+            when = (CHROME_EPOCH + timedelta(microseconds=stamp)).astimezone()
+            page = pages.setdefault(key, {'site': site, 'title': clean(title, 120), 'first': when, 'visits': 0})
+            page['visits'] += 1
+            page['first'] = min(page['first'], when)
+    top = sorted(pages.values(), key=lambda p: -p['visits'])[:limit]
+    return [{'time': p['first'].strftime('%H:%M'), 'site': p['site'], 'title': p['title'], 'visits': p['visits']}
+            for p in sorted(top, key=lambda p: p['first'])]
+
+
+def recent_documents(day: date, base: Path | None = None, limit: int = 40) -> list[dict]:
+    """Documents opened that day (Windows Recent items), by name only."""
+    if not enabled('recent'):
+        return []
+    base = base or HOME / 'AppData' / 'Roaming' / 'Microsoft' / 'Windows' / 'Recent'
+    found = []
+    try:
+        entries = list(os.scandir(base))
+    except OSError:
+        return []
+    for entry in entries:
+        name = entry.name.casefold()
+        if not name.endswith('.lnk') or name.startswith('ms-') or ROOT.name.casefold() in name:
+            continue
+        try:
+            when = datetime.fromtimestamp(entry.stat().st_mtime)
+        except OSError:
+            continue
+        if when.date() == day:
+            found.append({'time': when.strftime('%H:%M'), 'name': clean(entry.name[:-4], 120)})
+    return sorted(found, key=lambda d: d['time'])[:limit]

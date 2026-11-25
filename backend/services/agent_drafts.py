@@ -9,6 +9,7 @@ from pydantic import Field
 from backend.app_models import DayPlan, StrictModel
 from backend.config import RUNTIME
 from backend.services.planner import PlannedItem, TICKET_MENTION, build_day_plan, humanize
+from backend.services.work_context import THIS_APP
 
 MIN_CHARS, MAX_CHARS = 40, 480
 
@@ -41,6 +42,9 @@ def accept_draft(draft: AgentDraft, user_tickets, context: dict) -> tuple[DayPla
         if not MIN_CHARS <= len(text) <= MAX_CHARS:
             errors.append(f'Task {index}: description must be {MIN_CHARS}-{MAX_CHARS} characters after cleanup '
                           f'(got {len(text)}).')
+        if THIS_APP.search(text):
+            errors.append(f'Task {index}: work on the ACE timesheet assistant (ACE portal automation) is never task '
+                          f'work; remove it from this task, or drop the task.')
         ticket = task.ticket
         if ticket and ticket not in mine:
             warnings.append(f'{ticket} is not one of your tickets, so it was removed.')

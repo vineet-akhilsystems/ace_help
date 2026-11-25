@@ -21,7 +21,7 @@ def test_read_file_refuses_outside_root(monkeypatch, tmp_path):
     root = tmp_path / 'root'
     root.mkdir()
     (tmp_path / 'secret.txt').write_text('outside', encoding='utf-8')
-    monkeypatch.setattr(ms, 'scan_root', lambda: root.resolve())
+    monkeypatch.setattr(ms, 'scan_roots', lambda: [root.resolve()])
     monkeypatch.setattr(ms, '_event', lambda message: None)
     result = ms.read_file(str(tmp_path / 'secret.txt'))
     assert 'outside the allowed folder' in result['error']
@@ -80,7 +80,7 @@ def test_read_budget_forces_writing(monkeypatch, tmp_path):
     root = tmp_path / 'root'
     root.mkdir()
     (root / 'a.md').write_text('hello', encoding='utf-8')
-    monkeypatch.setattr(ms, 'scan_root', lambda: root.resolve())
+    monkeypatch.setattr(ms, 'scan_roots', lambda: [root.resolve()])
     monkeypatch.setattr(ms, '_event', lambda message: None)
     monkeypatch.setattr(ms, 'READ_BUDGET', 3)
     monkeypatch.setattr(ms, '_reads', 0)

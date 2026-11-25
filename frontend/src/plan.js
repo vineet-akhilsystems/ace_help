@@ -63,8 +63,17 @@ export function ideaNotes(items, manual = '') {
 }
 // Drafts from your own past work ask "Have you completed this?"; the answer sets the ACE status.
 // (The Target Date stays in the future: ACE rejects one before now.)
+// Last sentence of a drafted Employee Remark; mirrors STATUS_DONE / STATUS_OPEN in backend/app_tasks.py.
+export const STATUS_NOTES = {done: 'Status: completed and delivered from my side.', open: 'Status: in progress from my side.'};
+// Keeps that status sentence true when the ticket's status changes; text the user rewrote is left alone.
+export function syncStatusNote(task) {
+  const remark = task.employeeRemarks || '';
+  const done = /^completed$/i.test(String(task.status || '').trim());
+  const [want, other] = done ? [STATUS_NOTES.done, STATUS_NOTES.open] : [STATUS_NOTES.open, STATUS_NOTES.done];
+  return remark.includes(other) ? {...task, employeeRemarks: remark.replace(other, want)} : task;
+}
 export function markDone(task, done, statuses) {
-  return {...task, done, status: snapOption(done ? 'Completed' : 'Open', statuses)};
+  return syncStatusNote({...task, done, status: snapOption(done ? 'Completed' : 'Open', statuses)});
 }
 export function completionIssues(tasks, numbers = tasks.map((_, i) => i + 1)) {
   return tasks.map((t, i) => t.askDone && t.done == null ? `Task ${numbers[i]}: answer "Have you completed this?"` : null).filter(Boolean);

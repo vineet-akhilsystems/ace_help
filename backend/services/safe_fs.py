@@ -1,4 +1,4 @@
-"""Read-only file and git access for coding agents, limited to the agent scan root."""
+"""Read-only file and git access for coding agents, limited to the agent scan folders."""
 import re
 import os
 import shutil
@@ -16,8 +16,37 @@ SECRET_SUFFIXES = ('.pem', '.key', '.pfx', '.p12', '.jks', '.env')
 GIT_READ_TIMEOUT_SECONDS = 10
 
 
+def scan_roots() -> list[Path]:
+    """Work folders to scan: AGENT_SCAN_ROOT, several separated by ';' (e.g. 'C:\...\akhil_system;D:\').
+    The first one is the main folder (daily notes, agent working folder)."""
+    raw = setting('AGENT_SCAN_ROOT') or str(Path.home() / 'Desktop' / 'akhil_system')
+    roots = []
+    for part in raw.split(';'):
+        if part.strip():
+            root = Path(part.strip()).resolve()
+            if root not in roots and (not roots or root.exists()):
+                roots.append(root)
+    return roots
+
+
 def scan_root() -> Path:
-    return Path(setting('AGENT_SCAN_ROOT') or Path.home() / 'Desktop' / 'akhil_system').resolve()
+    return scan_roots()[0]
+
+
+def root_for(path: str, roots: list[Path] | None = None) -> Path:
+    """The scan folder holding path (relative paths belong to the main folder)."""
+    roots = roots or scan_roots()
+    candidate = Path(path)
+    if candidate.is_absolute():
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            return roots[0]
+        # The most specific folder wins when one scan folder sits inside another.
+        for root in sorted(roots, key=lambda r: len(r.parts), reverse=True):
+            if resolved == root or root in resolved.parents:
+                return root
+    return roots[0]
 
 
 def excluded_folders() -> list[Path]:
@@ -37,7 +66,8 @@ def is_excluded(path: Path) -> bool:
 def is_blocked_name(name: str) -> bool:
     # Dot-names cover .env*, .git, .claude settings, .npmrc and similar files that often hold tokens.
     lower = name.lower()
-    return (lower.startswith('.') or lower in SKIP_DIRS or lower in SECRET_FILES or (lower.startswith('storage_state_') and lower.endswith('.json')) or lower.endswith(SECRET_SUFFIXES)
+    # '$RECYCLE.BIN' and 'System Volume Information' sit at the top of every drive.
+    return (lower.startswith(('.', '$')) or lower == 'system volume information' or lower in SKIP_DIRS or lower in SECRET_FILES or (lower.startswith('storage_state_') and lower.endswith('.json')) or lower.endswith(SECRET_SUFFIXES)
             or lower.startswith('id_rsa') or 'credential' in lower)
 
 

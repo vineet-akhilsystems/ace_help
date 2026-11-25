@@ -10,7 +10,7 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 from backend.config import ROOT, RUNTIME, setting
 from backend.services import safe_fs
-from backend.services.safe_fs import AccessError, scan_root
+from backend.services.safe_fs import AccessError, root_for, scan_roots
 
 PORT_FILE = RUNTIME / 'port.json'
 SKILL = ROOT / 'agent' / 'ace-timesheet' / 'SKILL.md'
@@ -81,10 +81,11 @@ def _guard(fn, *args):
 @mcp.tool()
 def get_day_context(date: str) -> dict:
     """Start here. Returns step-by-step instructions, the rules, the user's notes and daily note, their commits,
-    changed files grouped by project, and their own tickets for one date (YYYY-MM-DD), plus whether the day is a
-    working day, already filled or leave. Follow the returned instructions exactly."""
+    changed files grouped by project, their AI coding sessions, emails, browsing and recently opened documents,
+    and their own tickets for one date (YYYY-MM-DD), plus whether the day is a working day, already filled or
+    leave. Follow the returned instructions exactly."""
     def run():
-        _event(f'Reading your notes, commits, files and tickets for {date}')
+        _event(f'Reading your notes, commits, files, AI sessions, email and tickets for {date}')
         response = _request('GET', '/agent/context', params={'date': date})
         if not response.is_success:
             return {'error': response.json().get('detail')}
@@ -122,13 +123,13 @@ def submit_draft(date: str, tasks: list[dict], summary: str = '') -> dict:
 @mcp.tool()
 def list_dir(path: str) -> list[dict] | dict:
     """List a folder inside the user's work folder (private and generated folders are hidden)."""
-    return _read(f'Looking in {path}', safe_fs.list_dir, path, scan_root())
+    return _read(f'Looking in {path}', safe_fs.list_dir, path, root_for(path, scan_roots()))
 
 
 @mcp.tool()
 def read_file(path: str, offset: int = 0) -> dict:
     """Read a text file inside the user's work folder, up to 60,000 characters from offset."""
-    return _read(f'Reading {path} at offset {offset}', safe_fs.read_file, path, scan_root(), offset)
+    return _read(f'Reading {path} at offset {offset}', safe_fs.read_file, path, root_for(path, scan_roots()), offset)
 
 
 @mcp.tool()
@@ -138,13 +139,13 @@ def git_log(repo: str, date: str) -> list[dict] | dict:
         day = Date.fromisoformat(date)
     except ValueError:
         return {'error': 'Use a YYYY-MM-DD date.'}
-    return _read(f'Checking commits in {repo} for {date}', safe_fs.git_log, repo, day, scan_root())
+    return _read(f'Checking commits in {repo} for {date}', safe_fs.git_log, repo, day, root_for(repo, scan_roots()))
 
 
 @mcp.tool()
 def git_show(repo: str, commit: str) -> dict:
     """Show one commit's message, changed files and diff (secrets excluded)."""
-    return _read(f'Looking at commit {commit} in {repo}', safe_fs.git_show, repo, commit, scan_root())
+    return _read(f'Looking at commit {commit} in {repo}', safe_fs.git_show, repo, commit, root_for(repo, scan_roots()))
 
 
 @mcp.prompt()

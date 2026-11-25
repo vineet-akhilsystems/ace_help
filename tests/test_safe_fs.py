@@ -138,3 +138,17 @@ def test_this_assistant_is_invisible_to_agents(root):
                  lambda: fs.git_log(str(tool), date.today(), root)):
         with pytest.raises(fs.AccessError):
             call()
+
+
+def test_several_scan_folders(monkeypatch, tmp_path):
+    from backend.services import safe_fs
+    main, second = tmp_path / 'main', tmp_path / 'second'
+    main.mkdir()
+    second.mkdir()
+    monkeypatch.setenv('AGENT_SCAN_ROOT', f'{main};{second} ; {tmp_path / "missing"}')
+    assert safe_fs.scan_roots() == [main.resolve(), second.resolve()]
+    assert safe_fs.scan_root() == main.resolve()
+    assert safe_fs.root_for(str(second / 'repo' / 'a.py')) == second.resolve()
+    assert safe_fs.root_for('relative/a.py') == main.resolve()
+    assert safe_fs.root_for(str(tmp_path / 'elsewhere')) == main.resolve()
+    assert safe_fs.is_blocked_name('$RECYCLE.BIN') and safe_fs.is_blocked_name('System Volume Information')
