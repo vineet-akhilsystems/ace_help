@@ -1,6 +1,6 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {api} from './api';
-import {taskIssues, snapOption, markDone, completionIssues, aceTask, groupIssues, TASK_REQUIRED, syncStatusNote, STATUS_NOTES} from './plan';
+import {autoMarkDone, autoSaveIssues, taskIssues, snapOption, markDone, completionIssues, aceTask, groupIssues, TASK_REQUIRED, syncStatusNote, STATUS_NOTES} from './plan';
 import {useRecorder} from './recorder';
 import {readStored, writeStored} from './agent';
 
@@ -51,6 +51,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
   const [agents, setAgents] = useState([]);
   const [agent, setAgent] = useState(() => readStored('ace.agent', ''));
   const [known, setKnown] = useState([]);
+  const ranJob = useRef(null);
 
   async function work(label, fn) {
     setBusy(label); setError('');
@@ -83,11 +84,19 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
     if (!batchOpen()) draft(ideaNotes.notes, true);
   }, [ideaNotes]);
   // "Create tickets" on the Timesheet tab: one draft per untagged row, linked back to that row.
+  // The drafts are saved in ACE straight away when nothing is missing; otherwise they stay here for review.
   useEffect(() => {
-    if (!ticketJob || batchOpen()) return;
+    if (!ticketJob || ranJob.current === ticketJob.at || batchOpen()) return;
+    ranJob.current = ticketJob.at;
     work('Drafting tickets for your timesheet…', async () => {
       const res = await api('/tasks/from-timesheet', {days:ticketJob.rows});
-      load(asked(res.tasks)); setKnown(res.known);
+      const opts = options || (await api('/task-options')).options;
+      const list = autoMarkDone(asked(res.tasks), opts?.status);
+      load(list); setKnown(res.known);
+      const found = autoSaveIssues(list, opts);
+      if (found.length) {setError('Not saved: ' + groupIssues(found).join(' ')); return;}
+      setBusy('Creating and saving tickets in ACE…');
+      await sendNow(true, list, opts);
     });
   }, [ticketJob]);
   useEffect(() => {try {localStorage.setItem(DEFAULTS_KEY, JSON.stringify(defaults));} catch {}}, [defaults]);
@@ -117,19 +126,22 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
     load(ask ? asked(res.tasks) : res.tasks);
   });
   // save: fill, check and Save & Leave Open each ticket; otherwise fill only and you save in ACE.
-  const send = save => work(save ? 'Creating tickets in ACE…' : 'Filling ACE tabs…', async () => {
-    const sent = chosen;
-    const res = await api(save ? '/tasks/create' : '/tasks/fill', sent.map(i => aceTask(snapAll(tasks[i]))));
+  // `list` and `opts` are explicit because state set by `load` is not applied yet in the same tick.
+  const sendNow = async (save, list, opts) => {
+    const sent = list.map((_, i) => i).filter(i => list[i].pick && !finished(list[i]));
+    const res = await api(save ? '/tasks/create' : '/tasks/fill', sent.map(i => aceTask(snapWith(list[i], opts))));
     const outcomes = Object.fromEntries(res.tasks.map(r => [sent[r.index - 1], r]));
     setTasks(ts => ts.map((t, i) => outcomes[i] ? {...t, outcome:outcomes[i],
       linkedTicket:t.link && outcomes[i].ticket ? outcomes[i].ticket : t.linkedTicket} : t));
-    const links = res.tasks.filter(r => r.ticket && tasks[sent[r.index - 1]].link)
-      .map(r => ({...tasks[sent[r.index - 1]].link, ticket:r.ticket}));
+    const links = res.tasks.filter(r => r.ticket && list[sent[r.index - 1]].link)
+      .map(r => ({...list[sent[r.index - 1]].link, ticket:r.ticket}));
     if (links.length) onLinked({links, tickets:res.tickets || []}, false);
     if (res.notStarted?.length) setError(`Stopped after a problem; ticket ${res.notStarted.map(n => sent[n - 1] + 1).join(', ')} not started.`);
     setTimeout(() => document.querySelector('.panel.result')?.scrollIntoView({behavior:'smooth'}), 150);
-  });
-  const snapAll = t => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, options?.[k] ? snapOption(v, options[k]) : v]));
+  };
+  const send = (save, list = tasks) => work(save ? 'Creating tickets in ACE…' : 'Filling ACE tabs…', () => sendNow(save, list, options));
+  const snapWith = (t, opts) => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, opts?.[k] ? snapOption(v, opts[k]) : v]));
+  const snapAll = t => snapWith(t, options);
   const linkable = tasks.map((_, i) => i).filter(i => tasks[i].outcome?.status === 'filled' && tasks[i].link && !tasks[i].linkedTicket);
   const link = () => work('Reading your new tickets from ACE…', async () => {
     const res = await api('/tasks/link-tickets', {descriptions:linkable.map(i => tasks[i].description), known});

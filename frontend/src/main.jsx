@@ -497,8 +497,8 @@ function App({modeSwitch, jump, linked, onCreateTickets}) {
 
             {untaggedCount > 0 && !fillAttempted && (
               <div className="draft-notice panel ticket-gap">
-                <span><b>{untaggedCount} {untaggedCount===1?'task has':'tasks have'} no ticket.</b> Create a ticket for each, assigned to you, so every ACE row has a reason.</span>
-                <button className="primary" disabled={!!busy} onClick={() => onCreateTickets(untagged)}>Create tickets ↗</button>
+                <span><b>{untaggedCount} {untaggedCount===1?'task has':'tasks have'} no ticket.</b> Create and save a ticket for each in ACE, assigned to you, and tag these rows with the new numbers.</span>
+                <button className="primary" disabled={!!busy} onClick={() => onCreateTickets(untagged)}>Create &amp; save tickets ↗</button>
               </div>
             )}
             {linkNotice && <p className="hint">{linkNotice}</p>}
