@@ -41,6 +41,19 @@ document.getElementById(prefix+'btnAdd').onclick = () => {
 </script></body></html>'''
 
 
+def injected_html(removable=True):
+    """The fake day, plus two unsaved zero rows (hdnRowId 0) and one saved zero row (hdnRowId 697281)."""
+    def row(n, row_id):
+        remove = ("this.closest('tr').remove()" if removable else '')
+        return (f'<tr><td><input type="hidden" id="ctl00_ContentPlaceHolder1_gvEntries_ctl0{n}_hdnRowId" value="{row_id}">{n}</td>'
+                '<td>Augastam (New Product)</td><td>Task</td><td>Augastam ai</td><td>Office</td><td>"ASPL-175450"</td>'
+                '<td>9:57PM</td><td>9:57PM</td><td>00:00</td><td>Edit</td>'
+                f'<td><a id="ctl00_ContentPlaceHolder1_gvEntries_ctl0{n}_lbtnRemove" href="#" '
+                f'onclick="{remove}; return false;">Remove</a></td></tr>')
+    rows = row(2, 0) + row(3, 697281) + row(4, 0)
+    return HTML.replace('<tr id="placeholder">', rows + '<tr id="placeholder">')
+
+
 class FakeSession:
     def __init__(self, page):
         self.page = page
@@ -243,6 +256,33 @@ def test_interrupted_day_does_not_block_later_days(tmp_path, monkeypatch):
     assert attempted == [plan.date for plan in plans]
     assert [day['status'] for day in result['days']] == ['interrupted', 'filled']
     assert result['notStarted'] == []
+
+
+async def run_injected(tmp_path, monkeypatch, removable):
+    import backend.app_timesheet as module
+    monkeypatch.setattr(module, 'RUNTIME', tmp_path)
+    async with async_playwright() as driver:
+        browser = await driver.chromium.launch()
+        page = await browser.new_page()
+        await page.set_content(injected_html(removable))
+        portal = Timesheets(FakeSession(page))
+        result = (await portal.fill([sample()]))['days'][0]
+        ids = await page.locator('[id$="_hdnRowId"]').evaluate_all('els => els.map(e => e.value)')
+        grid = await portal.grid(page)
+        await browser.close()
+        return result, ids, grid
+
+
+def test_only_unsaved_zero_rows_are_removed(tmp_path, monkeypatch):
+    result, ids, grid = asyncio.run(run_injected(tmp_path, monkeypatch, True))
+    assert result['status'] == 'filled', result
+    assert ids == ['697281'] and len(grid) == 2
+
+
+def test_injected_row_that_will_not_go_stops(tmp_path, monkeypatch):
+    result, ids, grid = asyncio.run(asyncio.wait_for(run_injected(tmp_path, monkeypatch, False), 20))
+    assert result['status'] == 'interrupted' and 'zero-length' in result['message']
+    assert len(grid) == 2
 
 
 TICKETS_HTML = '''<!doctype html><html><body>

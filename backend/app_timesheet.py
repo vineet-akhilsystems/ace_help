@@ -212,6 +212,48 @@ class Timesheets:
         with (RUNTIME / 'audit.jsonl').open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + '\n')
 
+    async def injected_rows(self, page):
+        # ACE adds unsaved zero-length rows (hdnRowId 0, start == end, 00:00) on every load of a day.
+        rows = await page.locator('#' + PREFIX + 'gvEntries tr').evaluate_all('''rows => rows
+            .filter(r => r.querySelector('td') && !r.querySelector('th'))
+            .map(r => ({rowId: r.querySelector('[id$="_hdnRowId"]')?.value ?? null,
+                        cells: Array.from(r.children).map(c => c.innerText),
+                        remove: r.querySelector('[id$="_lbtnRemove"]')?.id ?? null}))''')
+        found = []
+        for row in rows:
+            cells = row['cells']
+            if row['rowId'] != '0' or len(cells) != 11:
+                continue
+            start, end = normalize_time(cells[6]), normalize_time(cells[7])
+            if start and start == end and normalize(cells[8]) == '00:00':
+                found.append(row['remove'])
+        return found
+
+    async def remove_injected(self, page, plan, expected):
+        """Remove the unsaved zero-length rows ACE injects; saved rows are never touched."""
+        day = plan.date.isoformat()
+        removed = 0
+        for _ in range(len(await page.locator('#' + PREFIX + 'gvEntries tr').all()) + 1):
+            found = await self.injected_rows(page)
+            if not found:
+                break
+            if not found[0]:
+                raise PortalError('ACE kept a zero-length row after Remove; the day is filled, remove it yourself before Save.')
+            await dom_click(page.locator('#' + found[0]))
+            await settle(page)
+            await self.check_date(page, day)
+            actual = await self.grid(page)
+            if len(actual) != len(expected) or not prefix_matches(actual, expected):
+                raise PortalError('Removing a zero-length row changed the filled rows. Review ACE before Save.')
+            if len(await self.injected_rows(page)) >= len(found):
+                raise PortalError('ACE kept a zero-length row after Remove; the day is filled, remove it yourself before Save.')
+            removed += 1
+        else:
+            raise PortalError('ACE kept a zero-length row after Remove; the day is filled, remove it yourself before Save.')
+        if removed:
+            self.audit(plan, 'removed_injected', await self.grid(page), f'{removed} zero-length row(s)')
+        return removed
+
     async def fill_one(self, plan):
         plan = DayPlan.model_validate(plan.model_dump())
         day = plan.date.isoformat()
@@ -290,6 +332,7 @@ class Timesheets:
                 if len(actual) != before + 1 or not prefix_matches(actual, expected):
                     raise PortalError('Added row could not be verified exactly. Review ACE before retrying.')
                 self.audit(plan, 'row_verified', actual)
+            await self.remove_injected(page, plan, expected)
             screenshot = f'{day}-{fingerprint[:12]}.png'
             await page.screenshot(path=str(RUNTIME / screenshot), full_page=True)
             await page.bring_to_front()

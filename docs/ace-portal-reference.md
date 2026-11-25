@@ -326,7 +326,8 @@ Times display as `9:45AM`, totals as `02:30`.
 
 Per-row controls (`gvEntries_ctlNN_*`):
 * Links (all postbacks): `lnkTotalHour` (the Total Hours value), `lbtnEdit` "Edit", `lbtnRemove` "Remove". **Remove writes or alters the
-  draft. Edit loads the row into the entry fields [I]. Not clicked.**
+  draft. Edit loads the row into the entry fields [I]. Not clicked.** Remove was clicked on injected rows only (`hdnRowId` 0), never on
+  a saved row **[O, 2026-11-25]**. Its anchor is `javascript:__doPostBack('...$lbtnRemove','')` with no `onclick`.
 * Hidden: `hdnId`, `hdnRowId`, `hdnTaskStatusId`, `hdnClientIssueId`, `hdnTicketId`, `hdnOptionName`, `hdnclientid`, `hdnTaskID`, `hdnModuleID`, `hdnWorkPlace`.
 
 **Saved rows vs ACE-injected ticket rows** (observed on 27/10, 28/10 and 21/10):
@@ -346,6 +347,12 @@ ACE adds these rows itself on every load, for my tickets (6 on 28/10, 13 on 27/1
 date). **The rule for which tickets appear is unknown.** They are unsaved (`hdnRowId=0`). Clicking Save probably persists them as the
 zero-length rows that `parse_grid()` already skips (`start == end` and total `00:00`) **[I + C]**. A faster test than the time check is
 `hdnRowId != '0'` for "really saved".
+
+**Remove on an injected row** **[O, 2026-11-25]** (headless reader, date 25/11, never saved): the grid had 2 saved rows followed by 5
+injected rows (`hdnRowId` 0, start and end both 9:38PM, total `00:00`). Remove is a plain postback with no confirm dialog. It removed
+that row from the draft only (5 to 4); saved rows and `lblShowTotalSum` (09:27) were unchanged and the postback did not re-add injected
+rows. A fresh load of the date showed saved rows and total unchanged and all 5 injected rows back (ACE re-injects them on every load).
+The app removes rows with `hdnRowId` exactly `0`, start == end and total `00:00` after filling a day (`Timesheets.remove_injected`).
 
 ---
 
