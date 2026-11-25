@@ -29,15 +29,23 @@ THIS_APP = re.compile(r'[ _-]?'.join(map(re.escape, re.split(r'[ _-]+', ROOT.nam
                       re.I)
 HARNESS = re.compile(r'^\s*(<(environment_context|user_instructions|permissions|system-reminder|local-command|'
                      r'command-message|INSTRUCTIONS|task-notification|bash-|tool_use_error)|# AGENTS\.md|Base directory for this skill|Caveat:)', re.I)
-SECRET = re.compile(r'(?i)((password|passwd|pwd|passcode|otp|secret|token|api[_-]?key)\s*[:=]?\s*)\S+|'
-                    r'\b(sk|pk|ghp|gho|xox[bp])[-_][A-Za-z0-9_-]{12,}|'
+# Group 1 (kept) is the label; the value after it is hidden. A value follows a label after ":" / "=" / "is", or, with
+# only a space, when it looks like a secret (has a digit or symbol), so "password reset flow" stays readable.
+_LABEL = r'(?:password|passwd|pwd|passcode|pass|otp|pin|secret|token|api[ _-]?key)'
+SECRET = re.compile(r'(?i)(\b' + _LABEL + r'\b(?:\s*[:=]\s*|\s+(?:is|are|was)\s+))\S+|'
+                    r'(\b' + _LABEL + r'\s+)(?=\S*[\d@#$%!^&*])\S+|'
+                    r'(\bauthorization\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?\S+|'
+                    r'(\bbearer\s+)[\w.~+/=-]{6,}|'
+                    r'\b(?:sk|pk|ghp|gho|xox[bp])[-_][A-Za-z0-9_-]{12,}|'
                     r'\b(?=[A-Za-z0-9+/_-]*\d)(?=[A-Za-z0-9+/_-]*[A-Za-z])[A-Za-z0-9+/_-]{32,}')
+URI_LOGIN = re.compile(r'(\b[a-z][a-z0-9+.-]*://)[^\s/@]+@', re.I)  # scheme://user:password@host
 URL = re.compile(r'https?://\S+')
 AUTOMATED_SENDER = re.compile(r'no-?reply|notification|mailer-daemon|postmaster|\b(alerts?|legal|info|news|newsletter|'
                               r'marketing|promotions?|offers?|updates?|digest|hello|team|billing|support)@', re.I)
 # Chat, social, shopping and entertainment sites are never timesheet evidence.
-PERSONAL_SITES = re.compile(r'(^|\.)(whatsapp|youtube|instagram|facebook|twitter|x|netflix|primevideo|hotstar|spotify|'
-                            r'amazon|flipkart|myntra|swiggy|zomato|reddit|telegram|snapchat|pinterest|cricbuzz)\.\w', re.I)
+PERSONAL_SITES = re.compile(r'(^|\.)((whatsapp|youtube|instagram|facebook|netflix|primevideo|hotstar|spotify|'
+                            r'amazon|flipkart|myntra|swiggy|zomato|reddit|telegram|snapchat|pinterest|cricbuzz)\.\w|'
+                            r'(x|twitter)\.com$)', re.I)
 # Work after midnight usually continues the previous day: a work day runs from this hour to the same hour next day.
 DAY_START_HOUR = 5
 
@@ -48,7 +56,8 @@ def enabled(source: str) -> bool:
 
 
 def clean(text: str, limit: int = PROMPT_CHARS) -> str:
-    text = SECRET.sub(lambda m: (m.group(1) or '') + '[hidden]', URL.sub('[link]', text or ''))
+    text = URI_LOGIN.sub(r'\1[hidden]@', text if isinstance(text, str) else '')
+    text = SECRET.sub(lambda m: ''.join(g for g in m.groups() if g) + '[hidden]', URL.sub('[link]', text))
     text = re.sub(r'\s+', ' ', text).strip()
     return text[:limit] + ('…' if len(text) > limit else '')
 
@@ -336,15 +345,18 @@ def emails(day: date, search=None) -> list[dict]:
         return []
     result = []
     for mail in found:
-        when = _mail_time(mail.get('date', ''))
-        if not when or when.date() != day or AUTOMATED_SENDER.search(mail.get('from', '')):
+        if not isinstance(mail, dict):
+            continue
+        when = _mail_time(mail.get('date') or '')
+        sender = mail.get('from') or ''
+        if not when or when.date() != day or AUTOMATED_SENDER.search(str(sender)):
             continue
         result.append({'time': when.strftime('%H:%M'),
-                       'direction': 'sent' if 'sent' in str(mail.get('folder', '')).lower() else 'received',
-                       'from': clean(mail.get('from', ''), 80), 'subject': clean(mail.get('subject', ''), 160),
-                       'preview': clean(mail.get('preview', ''), 240),
+                       'direction': 'sent' if 'sent' in str(mail.get('folder') or '').lower() else 'received',
+                       'from': clean(str(sender), 80), 'subject': clean(str(mail.get('subject') or ''), 160),
+                       'preview': clean(str(mail.get('preview') or ''), 240),
                        'attachments': [clean(a, 80) for a in (mail.get('attachments') or [])
-                                       if not re.match(r'image\d+\.', a)][:3]})
+                                       if isinstance(a, str) and not re.match(r'image\d+\.', a)][:3]})
     return sorted(result, key=lambda m: m['time'])[:40]
 
 
@@ -381,7 +393,10 @@ def browser_history(day: date, base: Path | None = None, limit: int = 40) -> lis
             except (OSError, sqlite3.Error):
                 continue
         for url, title, stamp in rows:
-            site = urlparse(url).hostname or ''
+            try:
+                site = urlparse(url).hostname or ''
+            except (ValueError, TypeError, AttributeError):  # e.g. "http://[::1" — skip just this row
+                continue
             if not title or not site or PERSONAL_SITES.search(site) or title.strip().lower() == 'new tab':
                 continue
             key = (site, title)

@@ -1,3 +1,4 @@
+import pytest
 import json
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
@@ -222,3 +223,46 @@ def test_prompts_about_this_assistant_are_dropped_even_outside_its_folder(tmp_pa
     ])
     (session,) = wc.claude_sessions(DAY, tmp_path)
     assert [p['text'] for p in session['prompts']] == ['push the support dashboard branch to the remote']
+
+
+@pytest.mark.parametrize('text, hidden, kept', [
+    ('my password is hunter22', 'hunter22', 'my password is'),
+    ('OTP is 482913', '482913', 'OTP is'),
+    ('pass Welcome@123', 'Welcome@123', 'pass'),
+    ('pin: 4821', '4821', 'pin:'),
+    ('postgres://admin:S3cret@db.local/x', 'S3cret', 'db.local/x'),
+    ('Authorization: Bearer abc.def-123', 'abc.def-123', 'Authorization:'),
+])
+def test_secret_values_are_hidden(text, hidden, kept):
+    out = wc.clean(text)
+    assert hidden not in out and kept in out and '[hidden]' in out
+
+
+@pytest.mark.parametrize('text', ['fix the password reset flow', 'spotprice tokens', 'the passport page'])
+def test_ordinary_words_are_not_damaged(text):
+    assert wc.clean(text) == text
+
+
+def test_emails_tolerate_missing_fields_and_odd_attachments():
+    local = datetime(DAY.year, DAY.month, DAY.day, 12).astimezone().strftime('%a, %d %b %Y %H:%M:%S %z')
+    found = [{'folder': 'INBOX', 'from': None, 'subject': None, 'preview': None, 'date': local,
+              'attachments': [None, 42, 'Plan.xlsx']}, 'junk']
+    mails = wc.emails(DAY, search=lambda a: found)
+    assert len(mails) == 1 and mails[0]['from'] == '' and mails[0]['preview'] == ''
+    assert mails[0]['attachments'] == ['Plan.xlsx']
+
+
+def test_browser_history_skips_a_malformed_url_and_keeps_x_ai(tmp_path):
+    profile = tmp_path / 'Default'
+    profile.mkdir()
+    db = sqlite3.connect(profile / 'History')
+    db.execute('create table urls (id integer, url text, title text)')
+    db.execute('create table visits (url integer, visit_time integer)')
+    at = wc._chrome_stamp(datetime(DAY.year, DAY.month, DAY.day, 10, 5).astimezone())
+    for i, (url, title) in enumerate([('http://[::1', 'Broken'), ('https://x.ai/docs', 'Grok docs'),
+                                      ('https://x.com/home', 'Home / X'), ('https://github.com/a/b', 'PR 12')], 1):
+        db.execute('insert into urls values (?, ?, ?)', (i, url, title))
+        db.execute('insert into visits values (?, ?)', (i, at))
+    db.commit()
+    db.close()
+    assert sorted(p['site'] for p in wc.browser_history(DAY, tmp_path)) == ['github.com', 'x.ai']

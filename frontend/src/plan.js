@@ -88,8 +88,13 @@ const IN_PROGRESS = new RegExp('\\b(' + [
   'still (waiting|open|blocked)', 'await(ing|s)', 'work remains', '(item|task|point|issue|bug)s? remaining',
   'not (finished|complete|completed|done|working)', 'blocked', 'on hold',
 ].join('|') + ')\\b', 'i');
+// The agent writes "worked on" / "investigated" for anything not shown as finished (VOICE in agent_context.py), so
+// those count as unfinished unless the same text also says something was finished.
+const UNFINISHED_VERB = /\b(worked on|investigated|started|began|continued|looked into|working on)\b/i;
+const FINISHING_VERB = /\b(shipped|deployed|delivered|completed|finished|fixed|resolved|released|switched (it )?on|merged|pushed)\b/i;
 export function stillInProgress(text) {
-  return IN_PROGRESS.test(String(text || ''));
+  const s = String(text || '');
+  return IN_PROGRESS.test(s) || (UNFINISHED_VERB.test(s) && !FINISHING_VERB.test(s));
 }
 // Ticks every draft and answers "Have you completed this?" from its own description.
 export function autoMarkDone(tasks, statuses) {

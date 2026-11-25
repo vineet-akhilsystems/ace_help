@@ -185,3 +185,34 @@ def test_ticket_brief_shortens_long_descriptions():
     from backend.services.user_tickets import UserTicket
     brief = ac.ticket_brief(UserTicket(ticket='ASPL-173238', description='word ' * 100, status='Delivered'))
     assert len(brief['description']) <= ac.TICKET_CHARS + 1 and brief['description'].endswith('…')
+
+
+def test_context_always_fits_the_budget():
+    context = {'userNotes': 'u' * 20_000, 'dailyNote': 'n' * 20_000, 'commits': [{'message': 'm' * 150}] * 60,
+               'files': [{'folder': 'f', 'files': ['C:/very/long/path/' + 'p' * 120 + str(i) for i in range(15)],
+                          'more': 0, 'firstTime': '09:00', 'lastTime': '10:00'} for _ in range(40)],
+               'aiSessions': [], 'emails': [{'from': 'a' * 80, 'subject': 's' * 160, 'preview': 'x' * 240,
+                                             'attachments': []}] * 40, 'candidateTickets': []}
+    assert ac._size(context) > ac.CONTEXT_BUDGET
+    fitted = ac.fit_budget(json_copy(context))
+    assert ac._size(fitted) <= ac.CONTEXT_BUDGET
+    assert fitted['dailyNote'].startswith('n') and all(len(g['files']) <= 15 for g in fitted['files'])
+
+
+def test_context_says_when_it_could_not_be_trimmed_enough():
+    context = {'dailyNote': None, 'commits': [], 'files': [], 'aiSessions': [], 'emails': [],
+               'rules': {'voice': 'v' * 50_000}}
+    assert ac.fit_budget(context)['contextTrimmed'] is True
+
+
+def test_one_failing_collector_does_not_break_the_day_context(monkeypatch, tmp_path):
+    monkeypatch.setattr(ac, 'read_json', lambda path, default: {})
+    monkeypatch.setattr(ac, 'leave_days', lambda: set())
+    monkeypatch.setattr(ac, 'scan_roots', lambda: [tmp_path])
+    monkeypatch.setattr(ac, 'load_user_tickets', lambda fallback: ([], None))
+    def boom(day):
+        raise RuntimeError('bad record')
+    monkeypatch.setattr(work_context, 'emails', boom)
+    monkeypatch.setattr(work_context, 'browser_history', lambda day: [{'site': 's', 'title': 't', 'visits': 1}])
+    context = ac.day_context(date(2026, 10, 26), None, [])
+    assert context['emails'] == [] and context['browsing'][0]['site'] == 's'

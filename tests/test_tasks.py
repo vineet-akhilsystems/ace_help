@@ -191,6 +191,19 @@ def test_saved_ticket_is_never_saved_twice():
     assert result['ticket'] == 'ASPL-170002' and 'not saved again' in result['message']
 
 
+def test_saved_guard_survives_a_backend_restart(monkeypatch, tmp_path):
+    import asyncio
+    monkeypatch.setattr(app_tasks, 'RUNTIME', tmp_path)
+    d = draft()
+    fp = __import__('hashlib').sha256(d.model_dump_json(exclude={'warnings', 'source'}).encode()).hexdigest()
+    app_tasks.TaskCreator(session=None).remember_saved(fp, {'status': 'saved', 'ticket': 'ASPL-170002'})
+    second = app_tasks.TaskCreator(session=None)  # the restarted backend
+    result = asyncio.run(second.fill_one(1, d, save=True))
+    assert result['ticket'] == 'ASPL-170002' and result['message'] == 'Already saved in ACE; not saved again.'
+    (tmp_path / 'tasks_saved.json').write_text('{broken', encoding='utf-8')
+    assert app_tasks.TaskCreator(session=None).saved == {}
+
+
 def test_create_finds_ticket_number_when_ace_does_not_show_it(monkeypatch):
     from backend import main
     from backend.app_models import Ticket

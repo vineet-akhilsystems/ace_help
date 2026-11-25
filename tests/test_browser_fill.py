@@ -41,7 +41,7 @@ document.getElementById(prefix+'btnAdd').onclick = () => {
 </script></body></html>'''
 
 
-def injected_html(removable=True):
+def injected_html(removable=True, link=True):
     """The fake day, plus two unsaved zero rows (hdnRowId 0) and one saved zero row (hdnRowId 697281)."""
     def row(n, row_id):
         remove = ("this.closest('tr').remove()" if removable else '')
@@ -51,6 +51,8 @@ def injected_html(removable=True):
                 f'<td><a id="ctl00_ContentPlaceHolder1_gvEntries_ctl0{n}_lbtnRemove" href="#" '
                 f'onclick="{remove}; return false;">Remove</a></td></tr>')
     rows = row(2, 0) + row(3, 697281) + row(4, 0)
+    if not link:
+        rows = rows.replace('_lbtnRemove', '_nolink')
     return HTML.replace('<tr id="placeholder">', rows + '<tr id="placeholder">')
 
 
@@ -258,13 +260,13 @@ def test_interrupted_day_does_not_block_later_days(tmp_path, monkeypatch):
     assert result['notStarted'] == []
 
 
-async def run_injected(tmp_path, monkeypatch, removable):
+async def run_injected(tmp_path, monkeypatch, removable, link=True):
     import backend.app_timesheet as module
     monkeypatch.setattr(module, 'RUNTIME', tmp_path)
     async with async_playwright() as driver:
         browser = await driver.chromium.launch()
         page = await browser.new_page()
-        await page.set_content(injected_html(removable))
+        await page.set_content(injected_html(removable, link))
         portal = Timesheets(FakeSession(page))
         result = (await portal.fill([sample()]))['days'][0]
         ids = await page.locator('[id$="_hdnRowId"]').evaluate_all('els => els.map(e => e.value)')
@@ -283,6 +285,12 @@ def test_injected_row_that_will_not_go_stops(tmp_path, monkeypatch):
     result, ids, grid = asyncio.run(asyncio.wait_for(run_injected(tmp_path, monkeypatch, False), 20))
     assert result['status'] == 'interrupted' and 'zero-length' in result['message']
     assert len(grid) == 2
+
+
+def test_zero_row_without_remove_link_says_so(tmp_path, monkeypatch):
+    result, ids, grid = asyncio.run(asyncio.wait_for(run_injected(tmp_path, monkeypatch, True, link=False), 20))
+    assert result['status'] == 'interrupted' and 'without a Remove link' in result['message']
+    assert 'kept a zero-length row after Remove' not in result['message']
 
 
 TICKETS_HTML = '''<!doctype html><html><body>

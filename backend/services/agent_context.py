@@ -154,11 +154,19 @@ def day_context(day: date, user_notes: str | None, fallback_tickets) -> dict:
         'dailyNote': find_daily_note(day, root / 'my task updates'),
         'commits': [c for c in commits.result() if c['is_user'] and not _excluded(Path(c['repoPath']))],
         'files': sorted((group for f in files for group in f.result()), key=lambda g: g['firstTime'])[:40],
-        **{key: future.result() for key, future in extra.items()},
+        **{key: _collected(future) for key, future in extra.items()},
         'candidateTickets': [ticket_brief(t) for t in rank_for_day(tickets, day)],
         'ticketWarning': ticket_warning,
         'rules': {'descriptionMaxChars': 480, 'descriptionMinChars': 40, 'voice': VOICE, 'forbidden': FORBIDDEN},
     })
+
+
+def _collected(future) -> list:
+    """Extra evidence is best effort: one failing collector gives an empty section, never a failed context."""
+    try:
+        return future.result()
+    except Exception:
+        return []
 
 
 def ticket_brief(ticket) -> dict:
@@ -189,10 +197,56 @@ def fit_budget(context: dict, budget: int = CONTEXT_BUDGET) -> dict:
     for key, keep in cuts:
         if _size(context) <= budget:
             break
-        lists = [s['prompts'] for s in context['aiSessions']] if key == 'prompts' else [context[key]]
+        lists = ([s['prompts'] for s in context.get('aiSessions') or []] if key == 'prompts'
+                 else [context.get(key) or []])
         for items in lists:
             del items[keep:]
+    # Last resorts, so the size limit holds however much evidence there is: each step runs only while it is still too big.
+    for step in (_drop_previews, _short_file_groups, _few_file_groups, _few_commits, _few_sessions, _short_notes,
+                 _few_emails, _shorter_notes):
+        if _size(context) <= budget:
+            break
+        step(context)
+    if _size(context) > budget:
+        context['contextTrimmed'] = True  # still over: tell the agent the evidence is incomplete
     return context
+
+
+def _drop_previews(context: dict) -> None:
+    for mail in context.get('emails') or []:
+        mail['preview'] = ''
+
+
+def _short_file_groups(context: dict) -> None:
+    for group in context.get('files') or []:
+        group['more'] = group.get('more', 0) + max(len(group['files']) - 5, 0)
+        del group['files'][5:]
+
+
+def _few_file_groups(context: dict) -> None:
+    del (context.get('files') or [])[15:]
+
+
+def _few_commits(context: dict) -> None:
+    del (context.get('commits') or [])[20:]
+
+
+def _few_sessions(context: dict) -> None:
+    del (context.get('aiSessions') or [])[12:]
+
+
+def _short_notes(context: dict, limit: int = 8000) -> None:
+    for key in ('dailyNote', 'userNotes'):
+        if isinstance(context.get(key), str):
+            context[key] = context[key][:limit]
+
+
+def _few_emails(context: dict) -> None:
+    del (context.get('emails') or [])[15:]
+
+
+def _shorter_notes(context: dict) -> None:
+    _short_notes(context, 3000)
 
 
 def skip_reason(day: date) -> str | None:

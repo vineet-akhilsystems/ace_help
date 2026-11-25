@@ -238,7 +238,7 @@ class Timesheets:
             if not found:
                 break
             if not found[0]:
-                raise PortalError('ACE kept a zero-length row after Remove; the day is filled, remove it yourself before Save.')
+                raise PortalError('ACE showed a zero-length row without a Remove link; the day is filled, remove it yourself before Save.')
             await dom_click(page.locator('#' + found[0]))
             await settle(page)
             await self.check_date(page, day)

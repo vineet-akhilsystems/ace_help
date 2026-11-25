@@ -417,7 +417,25 @@ class TaskCreator:
     def __init__(self, session):
         self.session = session
         self.tabs = {}  # draft fingerprint -> open ACE page
-        self.saved = {}  # draft fingerprint -> result of its one Save, so a retry never creates a duplicate
+        # draft fingerprint -> result of its one Save, so a retry never creates a duplicate. Kept on disk so a
+        # backend restart does not forget it.
+        self.saved_file = RUNTIME / 'tasks_saved.json'
+        self.saved = self.load_saved()
+
+    def load_saved(self):
+        try:
+            data = json.loads(self.saved_file.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def remember_saved(self, fingerprint, result):
+        self.saved[fingerprint] = result
+        try:
+            self.saved_file.parent.mkdir(parents=True, exist_ok=True)
+            self.saved_file.write_text(json.dumps(self.saved, indent=2), encoding='utf-8')
+        except OSError:
+            pass  # still guarded in memory for this run
 
     @property
     def assignee(self):
@@ -550,7 +568,7 @@ class TaskCreator:
                 result = {'status': 'saved' if confirmed else 'unconfirmed', 'ticket': ticket,
                           'screenshotUrl': '/screenshots/' + shot}
                 # Remembered even when unconfirmed: clicking Save again could create a duplicate ticket.
-                self.saved[fingerprint] = result
+                self.remember_saved(fingerprint, result)
                 self.audit(draft, 'task_saved' if confirmed else 'task_save_unconfirmed', ace_message, submitted=True)
                 return {**label, **result, 'aceMessage': ace_message, 'message':
                         f'Saved in ACE as {ticket}.' if ticket else 'Saved in ACE.' if confirmed else
