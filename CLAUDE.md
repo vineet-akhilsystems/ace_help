@@ -44,7 +44,7 @@ reads them with `streamEvents` in `frontend/src/api.js`).
   `session.lock` serialises all ACE work.
 - `app_timesheet.py` — Daily Task Report (`/TimeSheet/TimeSheet.aspx?Mpg=P3`): fills rows, verifies the grid, keeps
   one tab per date, **never saves**. After filling, removes ACE's unsaved zero-length rows (`hdnRowId=0`,
-  `remove_injected`; saved rows are never touched). Also scrapes the user's Assigned tickets (`tickets()`, cached in
+  start == end, total 00:00; `remove_injected`; saved rows are never touched). Also scrapes the user's Assigned tickets (`tickets()`, cached in
   `runtime/tickets_cache.json`).
 - `app_tasks.py` — ACE New Task form (`/Tasks/TaskPageN.aspx?Mpg=P171`, field ids prefixed `T =
   'ctl00_ContentPlaceHolder1_Tasks1_'`; option lists cached in `runtime/ace_task_form.json`). Drafting
@@ -91,7 +91,7 @@ keep new logic there rather than in components.
   Exception, asked for by the user on 2026-11-25: Timesheet → "Create & save tickets" saves the drafts for untagged
   rows in one click (status `Completed` unless the text says it is still in progress) and tags the rows. If any draft
   has a problem nothing is saved and the drafts stay on Create tasks for review.
-  The one exception, asked for by the user: **Ticket assignment** (`app_assign.py`) also saves on its own in the
+  Another exception, asked for by the user: **Ticket assignment** (`app_assign.py`) also saves on its own in the
   30-minute run once the user switches it on, and when the user presses Run now. Which sheet statuses get a ticket,
   and the ACE status each is created with, come only from the tab's Statuses table. The timer never creates rows that
   were waiting when it was switched on (Run now takes every waiting row and can be stopped between tickets); both hold any row whose module or person it cannot match, give no ticket to a row whose Module, Assign To or Status cell is empty (unless the tab's Empty cells rules say otherwise), and record every ticket in `runtime/assign_ledger.json`

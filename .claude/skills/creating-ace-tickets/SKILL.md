@@ -8,7 +8,7 @@ description: Use when the user asks to create, draft or fill ACE tickets/tasks (
 ## Overview
 
 An ACE ticket is created on the New Task form (`/Tasks/TaskPageN.aspx?Mpg=P171`). The user reviews every field
-before anything reaches ACE, and ACE gets **saved only for tickets the user ticked and explicitly asked to create**.
+before anything reaches ACE, and ACE gets **saved only for tickets the user ticked and explicitly asked to create**, except the Timesheet "Create & save tickets" path (step 6).
 
 ## Field values for the user's own work
 
