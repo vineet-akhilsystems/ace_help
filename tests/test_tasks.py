@@ -77,9 +77,8 @@ def test_planned_drafts_snap_and_default(monkeypatch):
     assert (task['client'], task['module'], task['priority'], task['status']) == ('Aster MIMS Calicut', 'EMR', 'High', 'Open')
     assert task['targetDate'] == '2026-10-03T18:00'  # Friday -> Saturday (working day)
     assert task['effortDays'] == 1 and len(task['warnings']) == 2
-    assert task['clientRemarks'] == 'No remarks from the client; this issue was identified and raised proactively from our side.'
-    assert task['employeeRemarks'] == ('I took ownership of this work from our side for the EMR product and worked on it; '
-                                       'the full scope of what I did is in the description. '
+    assert task['clientRemarks'] == 'No remarks from the client; we found this issue and raised it from our side.'
+    assert task['employeeRemarks'] == ('I worked on this for the EMR product; the details are in the description. '
                                        'Status: in progress from my side.')
 
 
@@ -92,15 +91,17 @@ def test_agent_employee_remarks_are_kept_without_file_names(monkeypatch):
     async def fake(agent, prompt, schema):
         assert 'employeeRemarks' in prompt and 'employeeRemarks' in schema['$defs']['Suggestion']['properties']
         return {'tasks': [{'source': notes, 'client': 'Aster Calicut', 'module': 'EMRs', 'keyword': 'vitals',
-                           'description': 'd', 'employeeRemarks': 'We traced it to the save call in vitals_form.py; '
-                                                                  'the fix is pending testing from our side.'}]}
+                           'description': 'Successfully took ownership of the vitals save fix.',
+                           'employeeRemarks': 'We successfully traced it to the save call in vitals_form.py; '
+                                              'the fix is pending testing from our side.'}]}
     monkeypatch.setattr(providers, 'agent_json', fake)
     [task] = asyncio.run(app_tasks.make_task_drafts(notes, app_tasks.TaskDefaults(taskType='New Requirement'),
                                                     date(2026, 10, 2)))
+    assert task['description'] == 'Worked on the vitals save fix.'  # boastful words dropped
     assert task['employeeRemarks'] == ('We traced it to the save call; the fix is pending testing from our side. '
                                        'Status: in progress from my side.')
     # This form has no "New Requirement" option, so the type stays empty and the remark stays general.
-    assert task['clientRemarks'] == 'No remarks from the client; this work was identified and raised proactively from our side.'
+    assert task['clientRemarks'] == 'No remarks from the client; this work was raised from our side.'
 
 
 def test_completed_status_ends_the_employee_remark():
@@ -124,11 +125,9 @@ def test_timesheet_rows_become_linked_ticket_drafts():
     assert task['link'] == {'date': '2026-10-27', 'index': 2}
     assert task['description'].startswith('I fixed the vitals') and task['keyword'] == 'vitals, template'
     assert task['effortDays'] == 0.25
-    assert task['clientRemarks'] == ('No remarks from the client; this new requirement was identified and raised '
-                                     'proactively from our side.')
-    assert task['employeeRemarks'] == ('I took ownership of this work from our side for the Augastam ai product and '
-                                       'worked on it on Tue, 27 Oct 2026; the full scope of what I did is in the '
-                                       'description. Status: in progress from my side.')
+    assert task['clientRemarks'] == 'No remarks from the client; this is a new requirement raised from our side.'
+    assert task['employeeRemarks'] == ('I worked on this for the Augastam ai product on Tue, 27 Oct 2026; the details '
+                                       'are in the description. Status: in progress from my side.')
     assert task['targetDate'] == '2026-10-29T18:00' and task['workDate'] == '2026-10-27' and task['warnings'] == []
     TaskDraft(**{k: v for k, v in task.items() if k not in ('link', 'workDate')})
 

@@ -46,12 +46,12 @@ delete files, and never try to open ACE.
 4. Match tickets conservatively. A task gets an ASPL number from `candidateTickets` only when the work is clearly
    that ticket (same feature or bug), or the user named it. Call `get_ticket` if unsure. When in doubt, use no
    ticket. A wrong ticket is worse than none. Never put the ticket number in the description text.
-5. Write each description following `rules.voice` from the context: first person, past tense, plain English, full
-   sentences. Say what the ask was, what I did, where it stands, and any blocker, using only what the evidence shows.
-   These entries are the user's record of contribution for appraisals and salary reviews: show what they owned,
-   with specific verbs (designed, built, fixed, investigated, reviewed, guided), and why it matters to the product,
-   its users or the team when the evidence shows it. Never overstate or invent results.
-   Aim for 350–480 characters when there is enough detail; minimum 40, maximum 480. Never write anything listed in
+5. Write each description following `rules.voice` from the context: gently and modestly, first person, past
+   tense, plain English, short full sentences — "I fixed ..., then I checked ...". Say what the ask was, what I did,
+   where it stands, and any blocker, using only what the evidence shows. Do not praise the work or explain how
+   important it is, and use no boasting words (successfully, seamlessly, robust, proactively, took ownership).
+   Never overstate or invent results.
+   Usually two or three short sentences (about 200–400 characters); minimum 40, maximum 480. Never write anything listed in
    `rules.forbidden` (file names, paths, repo names, commit hashes, "modified X file"). Never invent people,
    outcomes or blockers.
 6. For each task, set `evidence` to a short note of what it is based on, for the user only, for example

@@ -53,3 +53,12 @@ def test_backend_source_has_no_hidden_control_characters():
     files += [*(root / 'agent').rglob('*.md'), *(root / '.claude' / 'skills').rglob('*.md'), root / 'CLAUDE.md']
     bad = [str(p.relative_to(root)) for p in files if any(b < 32 and b not in (9, 10, 13) for b in p.read_bytes())]
     assert bad == []
+
+
+def test_soften_keeps_entries_plain_and_modest():
+    assert planner.soften('Successfully fixed the login page and seamlessly tested it.') == \
+        'Fixed the login page and tested it.'
+    assert planner.soften('I took full ownership of the report and spearheaded the review, leveraging the old API.') \
+        == 'I worked on the report and led the review, using the old API.'
+    plain = 'I fixed the vitals chart on the summary screen; testing is still in progress.'
+    assert planner.soften(plain) == plain and planner.humanize(plain) == plain

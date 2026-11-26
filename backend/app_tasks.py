@@ -170,8 +170,8 @@ def work_day(text, today):
     return day.isoformat() if day <= today else None
 
 
-# The remarks on the user's own tickets are their record of work (appraisals, increments): they say who raised the
-# work, what the user owned and why it matters, and where it stands. Only facts; never invented numbers or praise.
+# The remarks on the user's own tickets are their record of work: they say plainly who raised the work, what the
+# user did, and where it stands. Modest and factual; never praise, sales words or invented numbers.
 # The status sentences are mirrored in frontend/src/plan.js (STATUS_NOTES), which swaps them when the status changes.
 STATUS_DONE = 'Status: completed and delivered from my side.'
 STATUS_OPEN = 'Status: in progress from my side.'
@@ -181,10 +181,10 @@ def client_remark(task_type):
     """Client Remarks for the user's own tickets: the client said nothing because we raised the work ourselves."""
     kind = key(task_type)
     if kind == 'bug':
-        return 'No remarks from the client; this issue was identified and raised proactively from our side.'
+        return 'No remarks from the client; we found this issue and raised it from our side.'
     if kind == 'new requirement':
-        return 'No remarks from the client; this new requirement was identified and raised proactively from our side.'
-    return 'No remarks from the client; this work was identified and raised proactively from our side.'
+        return 'No remarks from the client; this is a new requirement raised from our side.'
+    return 'No remarks from the client; this work was raised from our side.'
 
 
 def status_note(status):
@@ -192,7 +192,7 @@ def status_note(status):
 
 
 def employee_remark(contribution='', module='', work_date=None, status='Open'):
-    """Employee Remarks: what I owned and why it matters (agent-written, else a plain ownership line), then status."""
+    """Employee Remarks: what I did, in plain words (agent-written, else a simple default line), then status."""
     contribution = remark_text(contribution)
     if not contribution:
         product = f' for the {normalize(module)} product' if module and normalize(module) else ''
@@ -200,8 +200,7 @@ def employee_remark(contribution='', module='', work_date=None, status='Open'):
         if work_date:
             day = datetime.strptime(work_date, '%Y-%m-%d')
             when = f' on {day:%a}, {day.day} {day:%b %Y}'
-        contribution = (f'I took ownership of this work from our side{product} and worked on it{when}; '
-                        'the full scope of what I did is in the description.')
+        contribution = f'I worked on this{product}{when}; the details are in the description.'
     return f'{contribution} {status_note(status)}'
 
 
@@ -223,6 +222,7 @@ def next_working_day(day):
 
 async def make_task_drafts(transcript, defaults, today, on_progress=None, agent='antigravity', existing=()):
     from backend.services.providers import LABELS, ProviderError, agent_json
+    from backend.services.planner import soften
     form = load_form()
     texts = option_texts(form)
     lists = '\n'.join(f'{field} options: ' + ' | '.join(normalize(t) for t in texts[field]) for field in COMBOS)
@@ -238,12 +238,10 @@ async def make_task_drafts(transcript, defaults, today, on_progress=None, agent=
         'effortDays: number only when stated (hours ÷ 8), else null. '
         'keyword: 2–4 word search keyword, at most 25 characters including spaces. description: the most important field — a clear, complete, professional '
         'English description of the work or problem: what it is, where in the product, and what was or must be done, '
-        'using only facts from the notes. These tickets are the developer\'s record of work for appraisals, so also '
-        'say why the work matters (the purpose or benefit to the product or its users) when the notes show it; no '
-        'invented results or numbers. '
-        'employeeRemarks: the developer\'s own record of this work, read later in performance reviews: 1–2 '
-        'sentences in the first person from our side ("I" / "we"), saying what I owned and did (e.g. designed, '
-        'built, investigated, fixed) and why it matters to the product or its users, plus anything still pending. '
+        'using only facts from the notes, in plain modest words: no praise, no claims about how important it is, no '
+        'sales words (successfully, seamless, robust, significantly), no invented results or numbers. '
+        'employeeRemarks: 1–2 short, gentle sentences in the first person ("I"), saying simply what I did, e.g. '
+        '"I added the alert view and checked it with test data", plus anything still pending. '
         'Use only what the notes support: no invented numbers, results or praise, do not repeat the description '
         'word for word, do not state whether it is completed (a status line is added separately), and no file '
         'names, paths or commit hashes; null when the notes give nothing to say.\n'
@@ -296,7 +294,7 @@ async def make_task_drafts(transcript, defaults, today, on_progress=None, agent=
             effort = 1
             warnings.append('Effort not stated; set to 1 day.')
         drafts.append({**values, 'targetDate': target, 'effortDays': effort,
-                       'keyword': short_keyword(s.keyword), 'description': s.description.strip()[:4000],
+                       'keyword': short_keyword(s.keyword), 'description': soften(s.description.strip())[:4000],
                        # Own work: the client gave no remarks; Employee Remarks is our side's note.
                        'clientRemarks': client_remark(values['taskType']),
                        'employeeRemarks': employee_remark(s.employeeRemarks, values['module'], worked,

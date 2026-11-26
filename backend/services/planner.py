@@ -21,8 +21,26 @@ class PlannedItem(StrictModel):
     durationMinutes: int | None = None
 
 
+# Boastful words the agents add even when told not to; the user wants entries to read like a plain "I did ...".
+SHOWY_ADVERB = re.compile(r'\b(successfully|seamlessly|proactively|meticulously|tirelessly|diligently|effortlessly|'
+                          r'significantly)\s+(\w)', re.I)
+SHOWY_PHRASES = [(re.compile(r'\btook (?:full |complete )?ownership of\b', re.I), 'worked on'),
+                 (re.compile(r'\bspearheaded\b', re.I), 'led'),
+                 (re.compile(r'\bleveraged\b', re.I), 'used'),
+                 (re.compile(r'\bleveraging\b', re.I), 'using')]
+
+
+def soften(text):
+    """Drops or plainly rewords boastful words, keeping a capital letter where a sentence started with one."""
+    text = SHOWY_ADVERB.sub(lambda m: m[2].upper() if m[1][0].isupper() else m[2], text)
+    for pattern, plain in SHOWY_PHRASES:
+        text = pattern.sub(lambda m: plain.capitalize() if m[0][0].isupper() else plain, text)
+    return text
+
+
 def humanize(text):
-    """Removes file names, paths and commit hashes the model may still echo from system activity."""
+    """Removes file names, paths and commit hashes the model may still echo from system activity, and boastful words."""
+    text = soften(text)
     for pattern in (WINDOWS_PATH, FILE_REFERENCE, UNIX_PATH, COMMIT_HASH):
         text = pattern.sub('', text)
     text = re.sub(r'\(\s*[,;]?\s*\)', '', text)            # emptied brackets

@@ -20,8 +20,8 @@ function blankTask(defaults) {
   const pad = n => String(n).padStart(2, '0');
   return {taskType:defaults.taskType||'', priority:defaults.priority||'', client:defaults.client||'', module:defaults.module||'',
     frdNature:'', status:defaults.status||'Open', effortDays:1, keyword:'', description:'',
-    clientRemarks:'No remarks from the client; this new requirement was identified and raised proactively from our side.',
-    employeeRemarks:'I took ownership of this work from our side; the full scope of what I did is in the description. '
+    clientRemarks:'No remarks from the client; this is a new requirement raised from our side.',
+    employeeRemarks:'I worked on this; the details are in the description. '
       + ((defaults.status || 'Open') === 'Completed' ? STATUS_NOTES.done : STATUS_NOTES.open),
     targetDate:`${due.getFullYear()}-${pad(due.getMonth()+1)}-${pad(due.getDate())}T18:00`, warnings:[], source:null};
 }

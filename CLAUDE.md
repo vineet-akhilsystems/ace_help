@@ -22,6 +22,16 @@ All commands from the repo root in PowerShell unless noted. Python is always the
 | Backend tests, one file | `.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_tasks.py` |
 | One backend test | `.\.venv\Scripts\python.exe -m pytest -q tests/test_tasks.py::test_keywords_fit_ace_25_characters` |
 | Register the `ace-timesheet` MCP server + skill with Claude Code / Antigravity / Codex | `.\setup_agents.ps1` |
+| Get the latest `main` (skips on other branches, local edits, or while the app runs) | `.\update.ps1` |
+| New PC for a non-technical user (prerequisites, shortcut, hourly update task) | `setup\Install ACE Assistant.cmd` → `install.ps1` |
+
+- Colleagues start the app from the desktop/Start-menu shortcut: `pythonw -m backend.launcher` (splash while
+  `start.ps1 -PrepareOnly` updates/builds, then uvicorn + a pystray tray icon with Open/Quit; output in
+  `runtime/app.log`). With no console, every child process the backend starts must pass `**NO_WINDOW`
+  (`backend.config`) or a console window flashes. Icon: `assets/ace.ico`; favicon: `frontend/public/favicon.png`.
+- `start.ps1` runs `update.ps1` first and only reinstalls/rebuilds when `HEAD` differs from `runtime/built.txt` or the
+  tree is dirty (`-Rebuild` forces it, `-Open` opens the browser). Colleagues' copies track `main`, so merging to
+  `main` is a release. Never put personal settings in tracked files: they belong in `.env` / `runtime/`.
 
 - Run backend tests **file by file** (e.g. a loop over `tests/test_*.py` with a timeout). A single `pytest` run of the
   whole suite has hung for many minutes in this environment while each file passes in seconds;
@@ -57,6 +67,10 @@ reads them with `streamEvents` in `frontend/src/api.js`).
   checked against `tests/fixtures/assign_cases.json`), `services/xlsx.py` (stdlib .xlsx reader),
   `services/excel_online.py` (downloads the OneDrive workbook and types numbers via the Name Box in a hidden Chrome).
   Settings, ledger and timer state live in `runtime/assign_*.json`.
+- `app_settings.py` — the Settings tab (`GET/POST /settings`, `/settings/pick-folder`): ACE login, `ACE_ASSIGNEE`,
+  `AGENT_CONTEXT_SOURCES` (`none` when all are off), `AGENT_SCAN_ROOT`, `AGENT_DEFAULT`, Sarvam key, written to `.env`
+  with `save_setting` (values quoted so passwords survive; `.env` is read with `interpolate=False`). Secrets are
+  write-only. The frontend opens on Settings until a login and name are saved.
 - `app_rules.py` — business rules (see below). `app_models.py` — pydantic models (`StrictModel` forbids extra keys).
 - `services/providers.py` — `agent_json(agent, prompt, schema)` gets structured JSON from a local coding agent CLI
   (`agy`, `claude -p --json-schema`, `codex exec --output-schema`) with no tools; Codex is a `.cmd` shim, so its prompt
@@ -106,10 +120,13 @@ keep new logic there rather than in components.
 - Timesheet day rules (`app_rules.py`, mirrored in `plan.js`): working days Mon–Sat; workplace `Home` on Friday,
   `Office` otherwise; first task starts 09:45–10:00; contiguous rows; total ≥ 9:00 and < 9:30; a tagged row's
   description starts with `[ASPL-NNNNNN] `; descriptions ≤ 500 chars with no file names, paths or commit hashes.
-- Everything written into ACE (timesheet rows, ticket descriptions, remarks) is also the user's record for appraisals
-  and salary reviews: prompts and default texts must show ownership, specific action verbs and why the work matters,
-  while staying strictly factual (no invented results or numbers, no overstating unfinished work). See `VOICE` in
-  `services/agent_context.py` and the ticket prompt in `app_tasks.py`.
+- Everything written into ACE (timesheet rows, ticket descriptions, remarks) is the user's record of work, written
+  **gently and modestly** — a plain "I fixed …, then I checked …": specific about what and where, but no praise,
+  no claims about importance, no sales words (successfully, seamless, robust, proactively, took ownership). The user
+  asked for this on 2026-11-26 because the earlier "show ownership and impact" wording read like showing off.
+  Strictly factual: no invented results or numbers, no overstating unfinished work. See `VOICE` in
+  `services/agent_context.py`, the ticket prompt in `app_tasks.py`, and `planner.soften` (run by `humanize`), which
+  drops or rewords the boastful words agents still add.
 - Coding agents used by the app stay read-only (no shell, no writes); keep recipes in `agent_runner.py` that way.
 - **This repo is never the user's work.** Every scan (git commits, files, ticket ideas, agent `list_dir`/`read_file`/
   `git_*`) must go through `safe_fs.is_excluded`, which skips this folder, any copy named `ace_portal_automation`,

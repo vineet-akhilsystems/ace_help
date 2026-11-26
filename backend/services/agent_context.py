@@ -14,18 +14,16 @@ from backend.services.safe_fs import AccessError, _git, git_log, is_blocked_name
 from backend.services.user_tickets import load_user_tickets, rank_for_day
 
 NOTE_NAME = re.compile(r'^(\d{1,2})[-_.](\d{1,2})[-_.](\d{2}|\d{4})$')
-VOICE = ('Write each description the way the developer would write their own daily update to a manager: '
-         'first person ("I"), plain natural English, past tense, full sentences, no bullet points, no marketing words. '
-         'Cover, where the evidence supports it: what the task or ask was, what I actually did, where it stands now '
-         '(done, in testing, still in progress), and any blocker or dependency, naming people exactly as the notes do. '
-         'These entries are also the developer\'s record of contribution, read again in appraisals and salary '
-         'reviews, so make ownership and value visible: use specific action verbs for what I did (designed, built, '
-         'fixed, investigated, reviewed, guided, delivered) rather than vague ones, and say why the work matters '
-         '(the purpose or benefit to the product, its users or the team) when the evidence shows it. Credit '
-         'initiative and help to colleagues where true. '
-         'If little was done, say that honestly with the reason given. Aim for 350-480 characters when the evidence '
-         'has enough detail; never pad with generic filler. Never invent work, outcomes, numbers, people or blockers, '
-         'and never overstate: "worked on" or "investigated" for anything not shown as finished.')
+VOICE = ('Write each description gently and modestly, the way I would simply tell my manager what I did: '
+         '"I fixed ..., then I checked ...". First person ("I"), plain everyday English, past tense, short full '
+         'sentences, no bullet points. Say what the task was, what I did and where it stands now (done, in testing, '
+         'still in progress), plus any blocker, naming people exactly as the notes do. Be specific about what and '
+         'where, but do not praise the work or explain how important it is: no boasting or sales words such as '
+         'successfully, seamlessly, robust, significantly, proactively, took ownership, spearheaded, leveraged, '
+         'streamlined or "to ensure a smooth experience". '
+         'If little was done, say that honestly with the reason given. Usually two or three short sentences '
+         '(about 200-400 characters); never pad. Never invent work, outcomes, numbers, people or blockers, and never '
+         'overstate: "worked on" or "looked into" for anything not shown as finished.')
 FORBIDDEN = ("file names, extensions, folder or repository names, paths, commit hashes, branch names, "
              "phrases like 'modified X file' or 'committed changes', ticket numbers inside the text, and any work on "
              "the ACE timesheet assistant or ACE portal automation itself (it is never task work)")
