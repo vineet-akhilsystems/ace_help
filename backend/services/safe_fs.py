@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from datetime import date, datetime
 from pathlib import Path
-from backend.config import ROOT, setting
+from backend.config import NO_WINDOW, ROOT, setting
 
 # Never listed or opened through the agent tools.
 SKIP_DIRS = {'.git', 'node_modules', '.venv', 'venv', '__pycache__', 'runtime', 'dist', 'build', '.next',
@@ -146,14 +146,14 @@ def _git(folder: Path, args: list[str]) -> str:
     # when a Windows descendant inherits stdout/stderr and remains alive.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         proc = subprocess.Popen([str(executable), '-C', str(folder), '-c', 'core.pager=cat', *args],
-                                stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env)
+                                stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, **NO_WINDOW)
         try:
             proc.wait(timeout=GIT_READ_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             if os.name == 'nt':
                 try:
                     subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, **NO_WINDOW)
                 except (OSError, subprocess.TimeoutExpired):
                     pass
             if proc.poll() is None:

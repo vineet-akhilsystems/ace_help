@@ -5,6 +5,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+from backend.config import NO_WINDOW
 from backend.services.activity_gatherer import get_scan_roots
 from backend.services.safe_fs import is_excluded
 
@@ -109,7 +110,7 @@ def find_ticket_ideas(start, end, roots=None):
                  "--since=" + start.isoformat() + " 00:00:00",
                  "--until=" + end.isoformat() + " 23:59:59",
                  "--date=short", "--pretty=format:%ad%x09%h%x09%s", "--name-only"],
-                capture_output=True, text=True, timeout=15, check=False)
+                capture_output=True, text=True, timeout=15, check=False, **NO_WINDOW)
             for block in result.stdout.split("\n\n"):
                 lines = [line for line in block.splitlines() if line.strip()]
                 if not lines or "\t" not in lines[0]:

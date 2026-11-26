@@ -1,0 +1,31 @@
+import {describe, expect, it} from 'vitest';
+import {formFrom, settingsPayload, settingsProblems, toggleFolder} from './settings';
+
+describe('toggleFolder', () => {
+  it('adds at the end and removes regardless of case or trailing slash', () => {
+    expect(toggleFolder(['C:\\Work'], 'D:\\', true)).toEqual(['C:\\Work', 'D:\\']);
+    expect(toggleFolder(['C:\\Work', 'D:\\'], 'd:', false)).toEqual(['C:\\Work']);
+    expect(toggleFolder(['C:\\Work'], 'c:\\work\\', true)).toEqual(['c:\\work\\']);
+  });
+});
+
+describe('settingsProblems', () => {
+  const form = {username: 'asha', password: '', name: 'Asha Rao', folders: ['C:\\Docs']};
+  it('needs a password only when none is saved', () => {
+    expect(settingsProblems(form, true)).toEqual([]);
+    expect(settingsProblems(form, false)).toEqual(['Enter your ACE password.']);
+  });
+  it('lists every missing field', () => {
+    expect(settingsProblems({username: ' ', password: 'x', name: 'A', folders: []}, true)).toHaveLength(3);
+  });
+});
+
+describe('formFrom', () => {
+  it('ticks only sources that are on and present on this PC, and never fills secrets', () => {
+    const form = formFrom({username: 'asha', sources: [{id: 'email', on: true, available: false},
+      {id: 'browser', on: true, available: true}, {id: 'recent', on: false, available: true}]});
+    expect(form.sources).toEqual(['browser']);
+    expect(form.password).toBe('');
+    expect(settingsPayload(form)).toMatchObject({username: 'asha', password: '', speechKey: ''});
+  });
+});

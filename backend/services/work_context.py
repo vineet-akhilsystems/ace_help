@@ -55,6 +55,16 @@ def enabled(source: str) -> bool:
     return source in {s.strip().lower() for s in chosen.split(',')}
 
 
+def available(source: str) -> bool:
+    """True when this PC has the source at all (the Settings tab greys out the rest)."""
+    if source == 'email':
+        return email_python().exists()
+    return {'claude': HOME / '.claude' / 'projects', 'codex': HOME / '.codex' / 'sessions',
+            'antigravity': HOME / '.gemini' / 'antigravity' / 'conversations',
+            'browser': HOME / 'AppData' / 'Local' / 'Google' / 'Chrome' / 'User Data',
+            'recent': HOME / 'AppData' / 'Roaming' / 'Microsoft' / 'Windows' / 'Recent'}[source].exists()
+
+
 def clean(text: str, limit: int = PROMPT_CHARS) -> str:
     text = URI_LOGIN.sub(r'\1[hidden]@', text if isinstance(text, str) else '')
     text = SECRET.sub(lambda m: ''.join(g for g in m.groups() if g) + '[hidden]', URL.sub('[link]', text))

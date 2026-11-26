@@ -7,6 +7,7 @@ import {TaskApp} from './tasks';
 import {Dashboard} from './dashboard';
 import {TicketIdeas} from './ticket-ideas';
 import {TicketAssign} from './ticket-assign';
+import {Settings} from './settings.jsx';
 import './style.css';
 
 function App({modeSwitch, jump, linked, onCreateTickets}) {
@@ -574,7 +575,7 @@ function App({modeSwitch, jump, linked, onCreateTickets}) {
   </div>;
 }
 
-const MODES = [['dashboard','Dashboard'], ['timesheet','Timesheet'], ['ideas','Ticket ideas'], ['tasks','Create tasks'], ['assign','Ticket assignment']];
+const MODES = [['dashboard','Dashboard'], ['timesheet','Timesheet'], ['ideas','Ticket ideas'], ['tasks','Create tasks'], ['assign','Ticket assignment'], ['settings','Settings']];
 
 function Root() {
   // The dashboard is the landing page every time the app opens.
@@ -583,6 +584,8 @@ function Root() {
   const [ideaNotes, setIdeaNotes] = useState(null);
   const [ticketJob, setTicketJob] = useState(null);
   const [linked, setLinked] = useState(null);
+  // A new user (no ACE login or name saved yet) starts on Settings instead.
+  useEffect(() => { api('/settings').then(s => { if (!s.configured) setMode('settings'); }).catch(() => {}); }, []);
   // All screens stay mounted so switching never discards a plan or an open fill.
   const modeSwitch = <div className="switch mode-switch" role="tablist" aria-label="Workspace">
     {MODES.map(([key, label]) => <button key={key} role="tab" aria-selected={mode===key}
@@ -598,6 +601,7 @@ function Root() {
     <div hidden={mode!=='ideas'}><TicketIdeas modeSwitch={modeSwitch} onDraft={draftIdeas}/></div>
     <div hidden={mode!=='tasks'}><TaskApp modeSwitch={modeSwitch} ideaNotes={ideaNotes} ticketJob={ticketJob} onLinked={ticketsLinked}/></div>
     <div hidden={mode!=='assign'}><TicketAssign modeSwitch={modeSwitch}/></div>
+    <div hidden={mode!=='settings'}><Settings modeSwitch={modeSwitch}/></div>
   </>;
 }
 

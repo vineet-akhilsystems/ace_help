@@ -1,0 +1,97 @@
+import pytest
+from dotenv import dotenv_values
+from fastapi.testclient import TestClient
+
+from backend import app_settings, main
+from backend.config import env_value, save_setting
+
+HEADERS = {'X-ACE-Client': '1'}
+
+
+@pytest.mark.parametrize('value', ['plain', 'pa ss#word', "it's $HOME", 'a"b\\c\'d', r'C:\Users\me;D:\work',
+                                   'https://x.test/a?b=1&c=%20', '${PATH}', ''])
+def test_saved_values_read_back_unchanged(tmp_path, value):
+    env = tmp_path / '.env'
+    env.write_text('OTHER=1\n', encoding='utf-8')
+    save_setting('SECRET', value, env)
+    assert dotenv_values(env, interpolate=False) == {'OTHER': '1', 'SECRET': value}
+
+
+def test_a_value_cannot_add_lines_to_env():
+    with pytest.raises(ValueError):
+        env_value('x\nACE_BASE_URL=http://evil')
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    values = {'ACE_USERNAME': 'old', 'ACE_PASSWORD': 'pw'}
+    monkeypatch.setattr(app_settings, 'setting', lambda name, default='', legacy='': values.get(name) or default)
+    monkeypatch.setattr(app_settings, 'RUNTIME', tmp_path)
+    monkeypatch.setattr(app_settings.work_context, 'enabled', lambda s: s == 'email')
+    monkeypatch.setattr(app_settings.work_context, 'available', lambda s: s != 'codex')
+    monkeypatch.setattr(app_settings.agent_runner, 'available_agents', lambda: [])
+    return values
+
+
+def update(tmp_path, **changes):
+    data = {'username': 'old', 'name': 'Asha Rao', 'sources': ['email', 'recent'], 'folders': [str(tmp_path)]}
+    return app_settings.SettingsUpdate(**(data | changes))
+
+
+def test_read_never_returns_secrets_and_needs_a_name(env):
+    body = app_settings.read_settings()
+    assert body['passwordSaved'] is True and 'pw' not in str(body)
+    assert body['configured'] is False  # ACE_ASSIGNEE is not set: a new user types their own name
+    email = next(s for s in body['sources'] if s['id'] == 'email')
+    codex = next(s for s in body['sources'] if s['id'] == 'codex')
+    assert email['on'] and email['available'] and not codex['available']
+
+
+def test_save_writes_only_the_users_choices(env, tmp_path):
+    saved = {}
+    result = app_settings.save_settings(update(tmp_path), save=lambda k, v: saved.update({k: v}))
+    assert saved == {'ACE_USERNAME': 'old', 'ACE_ASSIGNEE': 'Asha Rao', 'AGENT_CONTEXT_SOURCES': 'email,recent',
+                     'AGENT_SCAN_ROOT': str(tmp_path)}
+    assert result == {'restart': False}
+
+
+def test_no_sources_means_none_not_all(env, tmp_path):
+    saved = {}
+    app_settings.save_settings(update(tmp_path, sources=[]), save=lambda k, v: saved.update({k: v}))
+    assert saved['AGENT_CONTEXT_SOURCES'] == 'none'
+
+
+def test_new_login_forgets_the_old_accounts_session(env, tmp_path):
+    (tmp_path / 'storage_state.json').write_text('{}')
+    result = app_settings.save_settings(update(tmp_path, username='new', password='x'), save=lambda k, v: None)
+    assert result == {'restart': True} and not (tmp_path / 'storage_state.json').exists()
+
+
+@pytest.mark.parametrize('changes, message', [({'sources': ['email', 'diary']}, 'Unknown source'),
+                                              ({'folders': ['Z:\\no\\such\\folder']}, 'Folder not found'),
+                                              ({'folders': ['relative']}, 'Folder not found'),
+                                              ({'agent': 'chatgpt'}, 'Unknown AI helper')])
+def test_bad_settings_save_nothing(env, tmp_path, changes, message):
+    saved = {}
+    with pytest.raises(ValueError, match=message):
+        app_settings.save_settings(update(tmp_path, **changes), save=lambda k, v: saved.update({k: v}))
+    assert saved == {}
+
+
+def test_first_save_needs_a_password(env, tmp_path):
+    env.pop('ACE_PASSWORD')
+    with pytest.raises(ValueError, match='password'):
+        app_settings.save_settings(update(tmp_path), save=lambda k, v: None)
+
+
+def test_settings_api_is_local_only_and_saves(env, tmp_path, monkeypatch):
+    saved = {}
+    monkeypatch.setattr(app_settings, 'save_setting', lambda k, v: saved.update({k: v}))
+    monkeypatch.setattr(app_settings.save_settings, '__defaults__', (lambda k, v: saved.update({k: v}),))
+    client = TestClient(main.app)
+    assert client.get('/settings').status_code == 403
+    assert client.get('/settings', headers=HEADERS).json()['username'] == 'old'
+    body = {'username': 'old', 'name': 'Asha Rao', 'sources': ['email'], 'folders': [str(tmp_path)]}
+    response = client.post('/settings', headers=HEADERS, json=body)
+    assert response.status_code == 200 and saved['ACE_ASSIGNEE'] == 'Asha Rao'
+    assert client.post('/settings', headers=HEADERS, json=body | {'folders': []}).status_code == 422

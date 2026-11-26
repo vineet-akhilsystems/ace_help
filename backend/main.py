@@ -29,6 +29,7 @@ from backend.app_assign import AssignRequest, AssignService, AutoRequest, RunReq
 from backend.assign_rules import (SETTINGS_FILE as ASSIGN_SETTINGS_FILE, AssignSettings,
                                   load_settings as load_assign_settings, save_settings as save_assign_settings)
 from backend.services.excel_online import ExcelOnline
+from backend import app_settings
 from backend.config import ROOT, RUNTIME, save_setting, setting
 from backend.app_rules import is_working_day, today_ist, working_dates
 from backend.app_models import DayPlan
@@ -74,7 +75,7 @@ async def local_requests(request: Request, call_next):
     origin = request.headers.get('origin')
     if origin and not LOCAL_ORIGIN_PATTERN.match(origin):
         return JSONResponse({'detail': 'Only the local application may access this API.'}, status_code=403)
-    if (request.method == 'POST' or request.url.path in ('/tickets', '/task-options', '/status')
+    if (request.method == 'POST' or request.url.path in ('/tickets', '/task-options', '/status', '/settings')
             or request.url.path.startswith(('/agent/', '/assign/'))) and request.headers.get('x-ace-client') != '1':
         return JSONResponse({'detail': 'Missing local application request header.'}, status_code=403)
     if int(request.headers.get('content-length', '0')) > 12 * 1024 * 1024:
@@ -119,6 +120,27 @@ async def invalid_request(request: Request, exc: RequestValidationError):
 async def health():
     return {'status': 'ok', 'today': today_ist().isoformat(), 'saveEnabled': False,
             'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}}
+
+
+@app.get('/settings')
+async def settings_read():
+    return app_settings.read_settings()
+
+
+@app.post('/settings')
+async def settings_save(update: app_settings.SettingsUpdate):
+    if session.lock.locked():
+        raise HTTPException(409, 'ACE is busy. Save the settings when the current fill has finished.')
+    result = app_settings.save_settings(update)
+    return {**result, 'settings': app_settings.read_settings()}
+
+
+@app.post('/settings/pick-folder')
+async def settings_pick_folder():
+    try:
+        return {'folder': await asyncio.to_thread(app_settings.pick_folder)}
+    except Exception as exc:  # no desktop session (e.g. tests) or tkinter missing
+        raise HTTPException(422, 'Could not open the folder picker. Type the folder path instead.') from exc
 
 
 @app.post('/transcribe')

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Callable
-from backend.config import ROOT, RUNTIME, setting
+from backend.config import NO_WINDOW, ROOT, RUNTIME, setting
 from backend.services import agent_drafts
 from backend.services.agent_drafts import ActiveRun
 from backend.services.providers import ProviderError
@@ -114,7 +114,7 @@ def _kill(proc) -> None:
         return
     if os.name == 'nt':
         # .cmd shims start node children; kill the whole tree.
-        subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True)
+        subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True, **NO_WINDOW)
     else:
         proc.kill()
 
@@ -191,7 +191,7 @@ async def run_for_day(agent: str, day: date, notes: str, on_progress, base_url: 
     try:
         proc = await asyncio.create_subprocess_exec(
             exe, *recipe.build(agent_prompt(day), root, config), cwd=str(recipe.cwd or root), env=env,
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **NO_WINDOW)
         on_progress(f'{recipe.label} is investigating {day.isoformat()}', None, 'ai')
         waiter = asyncio.create_task(_watch_cli(proc, run, on_progress, recipe.label))
         clock = asyncio.get_running_loop().time

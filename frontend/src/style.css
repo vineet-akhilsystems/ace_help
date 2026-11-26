@@ -1282,3 +1282,14 @@ footer {
 .idea-controls .run-count { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .run-count input { width: 72px; }
 .run-count span { color: var(--muted); font-weight: 400; }
+
+/* Settings tab */
+.settings { max-width: 900px; }
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.settings-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 600; }
+.settings-grid input { font-weight: 400; }
+.settings-source { align-items: flex-start; font-size: 13px; }
+.settings-source small, .settings-source em { color: var(--muted); }
+.settings-folders { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.settings-folders li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+.settings .pick-tools input:not([type]) { flex: 1; min-width: 220px; }

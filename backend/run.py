@@ -3,6 +3,8 @@ import json
 import os
 import socket
 import sys
+import threading
+import webbrowser
 import uvicorn
 from backend.config import RUNTIME
 
@@ -28,6 +30,7 @@ def main():
     parser = argparse.ArgumentParser(description="Run ACE Timesheet Backend")
     parser.add_argument("--host", default="127.0.0.1", help="Host address to bind to")
     parser.add_argument("--port", type=int, default=8765, help="Preferred port")
+    parser.add_argument("--open", action="store_true", help="Open the app in the browser once it is up")
     args = parser.parse_args()
 
     host = args.host
@@ -45,6 +48,8 @@ def main():
         json.dump({"port": port, "host": host}, f)
 
     print(f"[ACE] Server starting on http://{host}:{port}")
+    if args.open:
+        threading.Timer(3, webbrowser.open, [f"http://{host}:{port}"]).start()
     try:
         uvicorn.run("backend.main:app", host=host, port=port, log_level="info")
     finally:

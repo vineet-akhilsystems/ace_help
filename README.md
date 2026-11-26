@@ -14,6 +14,26 @@ Then open <http://127.0.0.1:8765>. Keep the terminal and all ACE draft tabs open
 
 Describe a day or record a short voice clip, choose **Draft with agent** (see below), adjust descriptions/tickets/times, check the review box, and choose **Fill in ACE**. For a range, shared notes repeat on each weekday; choose separate notes when work differed by day. The app opens one ACE tab per filled date so navigating to the next day does not replace an unsaved draft. Existing populated grid rows cause that date to be skipped.
 
+## Give it to a colleague (non-technical setup)
+
+Send them `setup\Install ACE Assistant.cmd` (zip it if email blocks `.cmd` files). They double-click it once. It
+installs Git, Python 3.11, Node.js and Chrome where missing (winget), downloads the app to
+`%USERPROFILE%\ace_portal_automation`, builds it, adds an **ACE Assistant** shortcut (with the app icon) to the
+desktop and the Start menu, and opens the app on **Settings**. The shortcut runs `backend\launcher.py` with no console
+window: a small "Starting ACE Assistant…" window shows while it gets the latest version, the app opens in the
+browser, and an icon by the clock offers **Open ACE Assistant** and **Quit** (closing the browser tab does not stop
+it). Clicking the shortcut again while it runs just opens it. Its log is `runtime\app.log`.
+There they enter their ACE login and their name as it appears in ACE, tick what the app may look at (email, Chrome
+history, recent documents, AI chats), choose folders or whole drives, and pick an AI helper. Sources that are not on
+their PC are greyed out. Drafting with an agent needs Claude Code, Codex or Antigravity installed and signed in;
+without one they can still type or dictate the day.
+
+**Updates:** colleagues follow the `main` branch. Every start (and an hourly "ACE Assistant update" task) runs
+`update.ps1`, which fast-forwards to the latest `main` on GitHub. Settings are never part of the code: `.env` and
+`runtime\` are gitignored, so updates never touch a colleague's login, choices, drafts or logs. An update is skipped
+(and logged in `runtime\update.log`) while the app is running, when a code file was edited on that PC, or when GitHub
+cannot be reached. Pushing a feature branch reaches nobody; merging to `main` releases it.
+
 ## Create tasks (ACE New Task)
 
 Switch to **Create tasks** in the header. Type or speak one or more tickets; the assistant uses only your text or voice (no git or file scan). **Draft tasks** turns them into ACE New Task drafts matched to the exact ACE Task Type, Priority, Client, Module, FRD Nature and Status names. Set defaults for anything you usually leave unsaid. Pick the agent that drafts them (Antigravity, Claude Code or Codex). Edit every field, tick the tickets you want (**Select all** / **Select none**), tick the review box and choose **Create N selected in ACE**: each ticket opens in its own ACE tab, is filled and verified, has you (`ACE_ASSIGNEE`, default `Vineet Kukreti`) ticked in **Assign To : Employee**, and is saved with **Save & Leave Open**. The app reads the new `ASPL-` number from ACE, or finds it in your Assigned list. A ticket is never saved twice, even if you retry; if ACE does not confirm a save, the ticket shows **Check this ACE tab**. **Fill only** fills and checks without saving, for when you want to save yourself. **Refresh from ACE** re-reads the option lists into `runtime/ace_task_form.json`.
