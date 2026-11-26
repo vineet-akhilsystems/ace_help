@@ -266,3 +266,68 @@ def test_browser_history_skips_a_malformed_url_and_keeps_x_ai(tmp_path):
     db.commit()
     db.close()
     assert sorted(p['site'] for p in wc.browser_history(DAY, tmp_path)) == ['github.com', 'x.ai']
+
+
+def at(hour, minute=0, day=DAY):
+    return datetime(day.year, day.month, day.day, hour, minute)
+
+
+def test_meetings_skip_declined_cancelled_free_and_all_day():
+    raw = [{'start': at(11), 'end': at(11, 45), 'subject': 'Sprint review https://teams.example/x', 'organizer': 'Asha Rao'},
+           {'start': at(9, 30), 'end': at(10), 'subject': 'Daily stand-up', 'organizer': 'Ravi'},
+           {'start': at(12), 'end': at(13), 'subject': 'Declined sync', 'response': 4},
+           {'start': at(14), 'end': at(15), 'subject': 'Cancelled demo', 'meetingStatus': 5},
+           {'start': at(15), 'end': at(16), 'subject': 'Focus time', 'busy': 0},
+           {'start': at(0), 'end': at(0, 0, DAY + timedelta(days=1)), 'subject': 'Holiday', 'allDay': True},
+           {'start': at(10, 0, DAY - timedelta(days=1)), 'end': at(11), 'subject': 'Yesterday'},
+           {'subject': 'No times'}]
+    assert wc.meetings(DAY, read=lambda: raw) == [
+        {'start': '09:30', 'end': '10:00', 'minutes': 30, 'subject': 'Daily stand-up', 'organizer': 'Ravi'},
+        {'start': '11:00', 'end': '11:45', 'minutes': 45, 'subject': 'Sprint review [link]', 'organizer': 'Asha Rao'}]
+
+
+def test_outlook_mail_goes_through_the_same_email_filters():
+    from email.utils import format_datetime
+    rows = [{'date': format_datetime(at(10, 5).astimezone()), 'folder': 'Inbox', 'from': 'Asha Rao',
+             'subject': 'Patient discharge flow'},
+            {'date': format_datetime(at(10, 30).astimezone()), 'folder': 'Inbox', 'from': 'noreply@service.example',
+             'subject': 'Your weekly digest'},
+            {'date': format_datetime(at(16).astimezone()), 'folder': 'Sent Items', 'from': 'me',
+             'subject': 'Re: Patient discharge flow'}]
+    mails = wc.emails(DAY, search=lambda arguments: wc.outlook_mail(DAY, read=lambda: rows))
+    assert [(m['time'], m['direction'], m['subject']) for m in mails] == [
+        ('10:05', 'received', 'Patient discharge flow'), ('16:00', 'sent', 'Re: Patient discharge flow')]
+
+
+def test_calendar_and_edge_can_be_switched_off(monkeypatch):
+    monkeypatch.setenv('AGENT_CONTEXT_SOURCES', 'email')
+    assert wc.meetings(DAY, read=lambda: [{'start': at(9), 'end': at(10), 'subject': 'x'}]) == []
+
+
+def _history(folder: Path, url: str, title: str, hour: int):
+    (folder / 'Default').mkdir(parents=True)
+    db = sqlite3.connect(folder / 'Default' / 'History')
+    db.execute('create table urls (id integer, url text, title text)')
+    db.execute('create table visits (url integer, visit_time integer)')
+    db.execute('insert into urls values (1, ?, ?)', (url, title))
+    db.execute('insert into visits values (1, ?)', (wc._chrome_stamp(at(hour).astimezone()),))
+    db.commit()
+    db.close()
+
+
+def test_edge_history_joins_chrome_and_each_has_its_own_switch(tmp_path, monkeypatch):
+    _history(tmp_path / 'chrome', 'https://github.com/x', 'Pull request', 10)
+    _history(tmp_path / 'edge', 'https://sharepoint.example.com/hr', 'Leave policy draft', 11)
+    monkeypatch.setattr(wc, 'BROWSERS', {'browser': tmp_path / 'chrome', 'edge': tmp_path / 'edge'})
+    assert [p['title'] for p in wc.browser_history(DAY)] == ['Pull request', 'Leave policy draft']
+    monkeypatch.setenv('AGENT_CONTEXT_SOURCES', 'edge')
+    assert [p['title'] for p in wc.browser_history(DAY)] == ['Leave policy draft']
+
+
+def test_outlook_sources_need_outlook(monkeypatch, tmp_path):
+    monkeypatch.setattr(wc, 'outlook_installed', lambda: False)
+    monkeypatch.setattr(wc, 'email_python', lambda: tmp_path / 'missing.exe')
+    assert not wc.available('email') and not wc.available('calendar')
+    assert wc.emails(DAY) == [] and wc.meetings(DAY) == []
+    monkeypatch.setattr(wc, 'outlook_installed', lambda: True)
+    assert wc.available('email') and wc.available('calendar')

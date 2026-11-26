@@ -26,6 +26,9 @@ delete files, and never try to open ACE.
      late work that still belongs to this day. A session with `project: null` was started outside any project
      folder: these are often PC chores or personal questions (formatting a drive, freeing disk space, tool
      settings); include one only when its title or prompts are clearly about the user's work projects.
+   - `meetings` are the user's calendar meetings that day (declined and cancelled ones are already removed), with
+     start, end and minutes. Each is good evidence of a meeting task; use its time and length, and describe it
+     plainly from its subject without guessing what was decided.
    - `emails` show meetings, interviews, reviews and coordination (invites, replies, feedback requests). An
      invite or a thank-you for an interview is evidence the meeting happened; a plain notification is not work.
    - `browsing` (page titles) and `recentDocuments` (documents opened) are weak, supporting evidence only. Use
@@ -62,6 +65,6 @@ delete files, and never try to open ACE.
 8. Finish with two lines: how many tasks you drafted and which tickets you attached. Tell the user to review it
    in the ACE assistant.
 
-If you find no notes, no commits, no meaningful file changes, no work AI sessions and no work emails for the
+If you find no notes, no commits, no meaningful file changes, no work AI sessions, no meetings and no work emails for the
 date, do not submit anything. Reply
 "No work found for <date>" so the user can dictate the day instead.

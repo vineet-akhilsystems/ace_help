@@ -35,3 +35,4 @@ mcp[cli]==1.28.1
 pillow==13.0.0
 pystray==0.19.5
 six==1.17.0
+pywin32==312

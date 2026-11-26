@@ -11,7 +11,7 @@ from backend.services.activity_gatherer import scan_git_activity
 @pytest.fixture(autouse=True)
 def no_personal_sources(monkeypatch):
     # Day context tests must never read this PC's real AI sessions, mail or browser history.
-    for name in ('ai_sessions', 'emails', 'browser_history', 'recent_documents'):
+    for name in ('ai_sessions', 'emails', 'meetings', 'browser_history', 'recent_documents'):
         monkeypatch.setattr(work_context, name, lambda day: [])
 
 
@@ -46,7 +46,7 @@ def test_day_context_flags_filled_and_sunday(monkeypatch, tmp_path):
     sunday = ac.day_context(date(2026, 10, 25), None, [])
     assert not sunday['isWorkingDay'] and not sunday['alreadyFilled']
     assert set(filled) == {'date', 'isWorkingDay', 'workplace', 'alreadyFilled', 'onLeave', 'userNotes', 'dailyNote',
-                           'commits', 'files', 'aiSessions', 'emails', 'browsing', 'recentDocuments',
+                           'commits', 'files', 'aiSessions', 'emails', 'meetings', 'browsing', 'recentDocuments',
                            'candidateTickets', 'ticketWarning', 'rules'}
     assert filled['rules']['descriptionMaxChars'] == 480 and filled['rules']['descriptionMinChars'] == 40
 

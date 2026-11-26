@@ -85,7 +85,10 @@ reads them with `streamEvents` in `frontend/src/api.js`).
   Antigravity session prompts (from `~/.claude/projects`, `~/.codex/sessions`, `~/.gemini/antigravity`; sessions
   run from the temp folder, `sdk`/`codex exec` runs and this repo are skipped; prompts before 05:00 count toward
   the previous work day), email via the `akhil-email` MCP
-  server (`AGENT_EMAIL_PYTHON`), Chrome history titles and Windows Recent documents. Secrets and links are masked;
+  server (`AGENT_EMAIL_PYTHON`) or, when that is missing, classic Outlook through COM (`outlook_mail`), Outlook
+  calendar `meetings` (COM; declined/cancelled/free/all-day skipped; `Restrict` dates use the Windows short-date
+  format), Chrome and Edge history titles (`BROWSERS`) and Windows Recent documents. Outlook reads never touch
+  guarded fields (bodies, addresses) so no security prompt appears. Secrets and links are masked;
   `AGENT_CONTEXT_SOURCES` turns sources off. Tests must stub these so they never read the real PC.
 - `services/ticket_ideas.py` scans local files/commits for a date range; `services/user_tickets.py` reads the user's
   tickets from the sibling `ace_mcp` reporting DB (`ACE_MCP_PATH`), falling back to the scraped Assigned list.

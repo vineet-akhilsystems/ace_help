@@ -23,8 +23,8 @@ desktop and the Start menu, and opens the app on **Settings**. The shortcut runs
 window: a small "Starting ACE Assistant…" window shows while it gets the latest version, the app opens in the
 browser, and an icon by the clock offers **Open ACE Assistant** and **Quit** (closing the browser tab does not stop
 it). Clicking the shortcut again while it runs just opens it. Its log is `runtime\app.log`.
-There they enter their ACE login and their name as it appears in ACE, tick what the app may look at (email, Chrome
-history, recent documents, AI chats), choose folders or whole drives, and pick an AI helper. Sources that are not on
+There they enter their ACE login and their name as it appears in ACE, tick what the app may look at (email and meetings from Outlook, Chrome and Edge history, recent documents,
+AI chats), choose folders or whole drives, and pick an AI helper. Sources that are not on
 their PC are greyed out. Drafting with an agent needs Claude Code, Codex or Antigravity installed and signed in;
 without one they can still type or dictate the day.
 
@@ -110,5 +110,6 @@ npm run build
 ```
 
 The older `backend/run_fill.py` command-line prototype remains in place with its synchronous models and rules. The web app uses `backend/app_*.py` modules and does not depend on that prototype.
-#   a k h i l _ a u t o m a t e d _ e 2 e _ t e s t i n g  
+#   a k h i l _ a u t o m a t e d _ e 2 e _ t e s t i n g 
+ 
  

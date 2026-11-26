@@ -139,7 +139,7 @@ def day_context(day: date, user_notes: str | None, fallback_tickets) -> dict:
         commits = pool.submit(scan_git_activity, day.isoformat(), roots)
         files = [pool.submit(lambda r: work_files(scan_project_files(day, r, limit=2000), day, r), r) for r in roots]
         extra = {key: pool.submit(collect, day) for key, collect in (
-            ('aiSessions', work_context.ai_sessions), ('emails', work_context.emails),
+            ('aiSessions', work_context.ai_sessions), ('emails', work_context.emails), ('meetings', work_context.meetings),
             ('browsing', work_context.browser_history), ('recentDocuments', work_context.recent_documents))}
         tickets, ticket_warning = load_user_tickets(fallback_tickets)
     return fit_budget({

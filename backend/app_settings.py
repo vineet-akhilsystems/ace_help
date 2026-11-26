@@ -15,9 +15,13 @@ from backend.services.safe_fs import scan_roots
 
 # Plain-English labels for the Settings tab, in the order shown.
 SOURCES = {
-    'email': ('Email', 'Subjects and first lines of mail you sent and received that day. Automated mail is skipped.'),
+    'email': ('Email', 'Subjects of mail you sent and received that day, from Outlook on this computer. '
+                       'Automated mail is skipped; message text and addresses are not read.'),
+    'calendar': ('Meetings', 'Meetings in your Outlook calendar that day: title, time and organiser. Declined and '
+                             'cancelled meetings are skipped.'),
     'browser': ('Chrome history', 'Titles of work pages you opened in Chrome. Social, shopping and video sites are '
                                   'skipped; full web addresses are never read.'),
+    'edge': ('Edge history', 'Titles of work pages you opened in Microsoft Edge, with the same rules as Chrome.'),
     'recent': ('Recent documents', 'Names of files you opened that day (Word, Excel, PDF and so on).'),
     'claude': ('Claude Code chats', 'What you asked Claude Code that day (for developers).'),
     'codex': ('Codex chats', 'What you asked Codex that day (for developers).'),

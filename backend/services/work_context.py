@@ -1,7 +1,8 @@
 """Extra evidence of a day's work beyond files and commits: AI coding sessions, email, browser history and
 recently opened documents. Every collector is best effort: a missing or unreadable source gives an empty list.
 
-Turn sources off with AGENT_CONTEXT_SOURCES (comma list of claude, codex, antigravity, email, browser, recent).
+Turn sources off with AGENT_CONTEXT_SOURCES (comma list of claude, codex, antigravity, email, calendar, browser, edge,
+recent; the Settings tab writes it).
 """
 import asyncio
 import json
@@ -17,7 +18,7 @@ from urllib.parse import urlparse
 from backend.config import ROOT, setting
 from backend.services.safe_fs import is_excluded
 
-SOURCES = ('claude', 'codex', 'antigravity', 'email', 'browser', 'recent')
+SOURCES = ('claude', 'codex', 'antigravity', 'email', 'calendar', 'browser', 'edge', 'recent')
 HOME = Path(os.path.expanduser('~'))
 PROMPT_CHARS = 300
 PROMPTS_PER_SESSION = 8
@@ -58,10 +59,12 @@ def enabled(source: str) -> bool:
 def available(source: str) -> bool:
     """True when this PC has the source at all (the Settings tab greys out the rest)."""
     if source == 'email':
-        return email_python().exists()
+        return email_python().exists() or outlook_installed()
+    if source == 'calendar':
+        return outlook_installed()
     return {'claude': HOME / '.claude' / 'projects', 'codex': HOME / '.codex' / 'sessions',
             'antigravity': HOME / '.gemini' / 'antigravity' / 'conversations',
-            'browser': HOME / 'AppData' / 'Local' / 'Google' / 'Chrome' / 'User Data',
+            'browser': BROWSERS['browser'], 'edge': BROWSERS['edge'],
             'recent': HOME / 'AppData' / 'Roaming' / 'Microsoft' / 'Windows' / 'Recent'}[source].exists()
 
 
@@ -344,13 +347,21 @@ def _mail_time(text: str) -> datetime | None:
 
 
 def emails(day: date, search=None) -> list[dict]:
-    """Mail sent and received that day, without automated notifications."""
-    if not enabled('email') or (search is None and not email_python().exists()):
+    """Mail sent and received that day, without automated notifications. Read through the email helper when it is
+    set up on this PC, else from the classic Outlook app."""
+    if not enabled('email'):
         return []
+    if search is None:
+        if email_python().exists():
+            search = lambda arguments: asyncio.run(asyncio.wait_for(_search_mail(arguments), 60))
+        elif outlook_installed():
+            search = lambda arguments: outlook_mail(day)
+        else:
+            return []
     arguments = {'folder': 'ALL', 'since': day.isoformat(), 'before': (day + timedelta(days=1)).isoformat(),
                  'limit': 50}
     try:
-        found = search(arguments) if search else asyncio.run(asyncio.wait_for(_search_mail(arguments), 60))
+        found = search(arguments)
     except Exception:
         return []
     result = []
@@ -370,9 +381,138 @@ def emails(day: date, search=None) -> list[dict]:
     return sorted(result, key=lambda m: m['time'])[:40]
 
 
-# ---- Chrome history and Windows recent documents ----
+# ---- Classic Outlook on this PC (through COM): mail when the email helper is missing, and meetings ----
+# Only the drafting day is read. Fields Outlook guards (addresses, bodies) are never touched, so no security prompt.
+
+OUTLOOK_TIMEOUT_SECONDS = 45
+INBOX, SENT, CALENDAR = 6, 5, 9  # Outlook default folder numbers
+CANCELLED = {5, 7}  # olMeetingCanceled, olMeetingReceivedAndCanceled
+DECLINED, FREE = 4, 0  # olResponseDeclined, olFree
+
+
+def outlook_installed() -> bool:
+    if os.name != 'nt':
+        return False
+    import winreg
+    try:
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                       r'SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE'))
+        return True
+    except OSError:
+        return False
+
+
+def _windows_time(moment: datetime) -> str:
+    """moment as this user's Windows short date and time, the only form Outlook's Restrict reliably understands."""
+    import ctypes
+    from ctypes import wintypes
+
+    class SYSTEMTIME(ctypes.Structure):
+        _fields_ = [(name, wintypes.WORD) for name in ('wYear', 'wMonth', 'wDayOfWeek', 'wDay', 'wHour', 'wMinute',
+                                                      'wSecond', 'wMilliseconds')]
+    st = SYSTEMTIME(moment.year, moment.month, 0, moment.day, moment.hour, moment.minute, 0, 0)
+    date_text, time_text = ctypes.create_unicode_buffer(80), ctypes.create_unicode_buffer(80)
+    ctypes.windll.kernel32.GetDateFormatEx(None, 1, ctypes.byref(st), None, date_text, 80, None)  # DATE_SHORTDATE
+    ctypes.windll.kernel32.GetTimeFormatEx(None, 2, ctypes.byref(st), None, time_text, 80)  # TIME_NOSECONDS
+    return f'{date_text.value} {time_text.value}'
+
+
+def _outlook(read):
+    """read(namespace) on its own COM thread with a time limit; [] when Outlook is missing, busy or blocked."""
+    import threading
+    found = []
+
+    def run():
+        try:
+            import pythoncom
+            import win32com.client
+            pythoncom.CoInitialize()
+            try:
+                found.extend(read(win32com.client.Dispatch('Outlook.Application').GetNamespace('MAPI')))
+            finally:
+                pythoncom.CoUninitialize()
+        except Exception:  # Outlook not set up, closed mid-read, or no COM: no evidence, never a failure
+            pass
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(OUTLOOK_TIMEOUT_SECONDS)
+    return [] if worker.is_alive() else list(found)
+
+
+def _outlook_time(value) -> datetime:
+    """Outlook times are local wall-clock times (pywin32 may label them UTC): keep the clock, use this PC's zone."""
+    return datetime(value.year, value.month, value.day, value.hour, value.minute).astimezone()
+
+
+def _items_between(folder, field: str, start: datetime, end: datetime, recurrences=False):
+    items = folder.Items
+    items.Sort(f'[{field}]')
+    if recurrences:
+        items.IncludeRecurrences = True
+    return items.Restrict(f"[{field}] >= '{_windows_time(start)}' AND [{field}] < '{_windows_time(end)}'")
+
+
+def outlook_mail(day: date, read=None) -> list[dict]:
+    """Inbox and Sent Items for the day, in the email helper's shape so emails() filters both the same way."""
+    from email.utils import format_datetime
+    start = datetime.combine(day, time())
+
+    def collect(namespace):
+        rows = []
+        for number, folder, field in ((INBOX, 'Inbox', 'ReceivedTime'), (SENT, 'Sent Items', 'SentOn')):
+            for item in _items_between(namespace.GetDefaultFolder(number), field, start, start + timedelta(days=1)):
+                if len(rows) >= 100:
+                    break
+                try:
+                    rows.append({'date': format_datetime(_outlook_time(getattr(item, field))), 'folder': folder,
+                                 'from': item.SenderName if folder == 'Inbox' else 'me', 'subject': item.Subject})
+                except Exception:  # meeting responses, reports and other non-mail items
+                    continue
+        return rows
+    return read() if read else _outlook(collect)
+
+
+def meetings(day: date, read=None) -> list[dict]:
+    """Calendar meetings that day: subject, time, length and organiser. Declined, cancelled, free and all-day
+    entries are skipped."""
+    if not enabled('calendar') or (read is None and not outlook_installed()):
+        return []
+    start = datetime.combine(day, time())
+
+    def collect(namespace):
+        rows = []
+        for item in _items_between(namespace.GetDefaultFolder(CALENDAR), 'Start', start, start + timedelta(days=1),
+                                   recurrences=True):
+            if len(rows) >= 40:
+                break
+            try:
+                rows.append({'start': item.Start, 'end': item.End, 'subject': item.Subject,
+                             'organizer': item.Organizer, 'allDay': item.AllDayEvent, 'busy': item.BusyStatus,
+                             'meetingStatus': item.MeetingStatus, 'response': item.ResponseStatus})
+            except Exception:
+                continue
+        return rows
+    found = []
+    for row in (read() if read else _outlook(collect)):
+        try:
+            begin, finish = _outlook_time(row["start"]), _outlook_time(row["end"])
+        except (KeyError, AttributeError, TypeError, ValueError):
+            continue
+        if (row.get('allDay') or row.get('busy') == FREE or row.get('meetingStatus') in CANCELLED
+                or row.get('response') == DECLINED or begin.date() != day or not row.get('subject')):
+            continue
+        found.append({'start': begin.strftime('%H:%M'), 'end': finish.strftime('%H:%M'),
+                      'minutes': max(int((finish - begin).total_seconds() // 60), 0),
+                      'subject': clean(str(row['subject']), 160), 'organizer': clean(str(row.get('organizer') or ''), 60)})
+    return sorted(found, key=lambda m: m['start'])[:30]
+
+
+# ---- Chrome and Edge history, and Windows recent documents ----
 
 CHROME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
+BROWSERS = {'browser': HOME / 'AppData' / 'Local' / 'Google' / 'Chrome' / 'User Data',
+            'edge': HOME / 'AppData' / 'Local' / 'Microsoft' / 'Edge' / 'User Data'}
 
 
 def _chrome_stamp(moment: datetime) -> int:
@@ -380,14 +520,15 @@ def _chrome_stamp(moment: datetime) -> int:
 
 
 def browser_history(day: date, base: Path | None = None, limit: int = 40) -> list[dict]:
-    """Page titles visited in Chrome that day, grouped by site and title (no full URLs)."""
-    if not enabled('browser'):
-        return []
-    base = base or HOME / 'AppData' / 'Local' / 'Google' / 'Chrome' / 'User Data'
+    """Page titles visited that day in Chrome and Edge (each its own source), grouped by site and title (no URLs)."""
+    if base is not None:
+        bases = [base] if enabled('browser') else []
+    else:
+        bases = [path for source, path in BROWSERS.items() if enabled(source)]
     start = datetime.combine(day, time()).astimezone()
     bounds = (_chrome_stamp(start), _chrome_stamp(start + timedelta(days=1)))
     pages = {}
-    for history in base.glob('*/History'):
+    for history in (h for b in bases for h in b.glob('*/History')):  # Edge keeps Chrome's history format
         if history.parent.name in ('System Profile', 'Guest Profile'):
             continue
         with tempfile.TemporaryDirectory() as folder:
