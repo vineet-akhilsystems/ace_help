@@ -39,8 +39,11 @@ if ($Rebuild -or -not $built) {
         npm run build
         if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
     } finally { Pop-Location }
-    # Reconnect installed AI helpers (Claude Code, Codex, Antigravity) to this version of the app.
-    try { & (Join-Path $PSScriptRoot 'setup_agents.ps1') } catch { Write-Host "AI helper setup skipped: $_" }
+    # Reconnect installed AI helpers (Claude Code, Codex, Antigravity) to this copy of the app.
+    # ACE_SKIP_AGENT_SETUP=1 skips it, so a test copy never takes the helpers away from the real one.
+    if (-not $env:ACE_SKIP_AGENT_SETUP) {
+        try { & (Join-Path $PSScriptRoot 'setup_agents.ps1') } catch { Write-Host "AI helper setup skipped: $_" }
+    }
     Set-Location $PSScriptRoot
     New-Item -ItemType Directory -Force 'runtime' | Out-Null
     if ($head -and -not $dirty) { Set-Content $stamp $head -Encoding ascii }
