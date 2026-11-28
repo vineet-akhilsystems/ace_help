@@ -29,6 +29,11 @@ All commands from the repo root in PowerShell unless noted. Python is always the
   `start.ps1 -PrepareOnly` updates/builds, then uvicorn + a pystray tray icon with Open/Quit; output in
   `runtime/app.log`). With no console, every child process the backend starts must pass `**NO_WINDOW`
   (`backend.config`) or a console window flashes. Icon: `assets/ace.ico`; favicon: `frontend/public/favicon.png`.
+  While serving, the launcher checks `origin/main` (10 min after start, then hourly); when an update is waiting and
+  `/health` says `busy: false`, it stops and starts a fresh `backend.launcher --after-update` (lines `[self-update]`
+  in `runtime/app.log`). `main.app_busy` also counts open visible ACE tabs and any request in the last 15 minutes
+  (except the page's background polls, `BACKGROUND_POLLS`); anything long-running must show up there or a restart
+  can cut it off. A version the restart could not apply is kept in `runtime/self_update.json` and not retried.
 - `start.ps1` runs `update.ps1` first and only reinstalls/rebuilds when `HEAD` differs from `runtime/built.txt` or the
   tree is dirty (`-Rebuild` forces it, `-Open` opens the browser). Colleagues' copies track `main`, so merging to
   `main` is a release. Never put personal settings in tracked files: they belong in `.env` / `runtime/`.

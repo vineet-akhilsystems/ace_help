@@ -11,6 +11,7 @@ if sys.platform == "win32":
 from contextlib import asynccontextmanager
 import json
 import re
+import time
 from datetime import date, datetime
 from pydantic import BaseModel, Field
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
@@ -59,6 +60,8 @@ async def lifespan(app):
     # The 30-minute ticket assignment run only happens while the app is running.
     timer = asyncio.create_task(assign_service.loop())
     yield
+    # uvicorn does not wait for background tasks: let a ticket assignment run finish before closing its browser.
+    await assign_service.drain()
     timer.cancel()
     await session.close()
     await agent_session.close()
@@ -68,6 +71,19 @@ async def lifespan(app):
 app = FastAPI(title='ACE Timesheet Assistant', lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost', '127.0.0.1', 'testserver'])
 LOCAL_ORIGIN_PATTERN = re.compile(r'^http://(localhost|127\.0\.0\.1)(:\d+)?$')
+
+
+QUIET_SECONDS = 900  # the app counts as in use this long after the last request (the launcher waits to update)
+# Requests an open page sends on its own every few seconds; they say nothing about the user being at work.
+BACKGROUND_POLLS = {('GET', '/health'), ('GET', '/assign/auto'), ('GET', '/status'), ('GET', '/agent/drafts'),
+                    ('POST', '/status/check-day')}
+clock = time.monotonic
+last_activity = None  # clock() when a request other than a background poll last started or finished
+
+
+def note_activity() -> None:
+    global last_activity
+    last_activity = clock()
 
 
 @app.middleware('http')
@@ -80,9 +96,22 @@ async def local_requests(request: Request, call_next):
         return JSONResponse({'detail': 'Missing local application request header.'}, status_code=403)
     if int(request.headers.get('content-length', '0')) > 12 * 1024 * 1024:
         return JSONResponse({'detail': 'Request too large.'}, status_code=413)
+    counted = (request.method, request.url.path) not in BACKGROUND_POLLS
+    if counted:
+        note_activity()
     response = await call_next(request)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'
+    if counted:
+        body = response.body_iterator
+
+        async def stamped():  # streamed answers (fills, agent runs) finish when their last event is sent
+            try:
+                async for chunk in body:
+                    yield chunk
+            finally:
+                note_activity()
+        response.body_iterator = stamped()
     return response
 
 
@@ -116,10 +145,31 @@ async def invalid_request(request: Request, exc: RequestValidationError):
     return await request_validation_exception_handler(request, exc)
 
 
+def ace_tab_open(ace) -> bool:
+    """True while the session's visible ACE browser has a page open (e.g. a filled day waiting to be saved).
+    The hidden reader (reader_context) is not counted. When it cannot be told, say True so no restart closes it."""
+    try:
+        browser, context = ace.browser, ace.context
+        if context is None or browser is None or not browser.is_connected():
+            return False
+        return any(not page.is_closed() for page in context.pages)
+    except Exception:
+        return True
+
+
+def app_busy() -> bool:
+    """True while the app is working or in use (ACE fill/read, drafting, a ticket assignment run, an ACE tab open,
+    a request in the last QUIET_SECONDS): the launcher then waits before restarting for an update."""
+    recent = last_activity is not None and clock() - last_activity < QUIET_SECONDS
+    return bool(session.lock.locked() or agent_session.lock.locked() or planning_lock.locked()
+                or agent_drafts.current is not None or assign_service.running or assign_service.lock.locked()
+                or ace_tab_open(session) or ace_tab_open(agent_session) or recent)
+
+
 @app.get('/health')
 async def health():
     return {'status': 'ok', 'today': today_ist().isoformat(), 'saveEnabled': timesheet_autosave(),
-            'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}}
+            'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}, 'busy': app_busy()}
 
 
 @app.get('/settings')

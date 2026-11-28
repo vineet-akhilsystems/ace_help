@@ -308,6 +308,42 @@ def test_a_run_that_fails_is_recorded_and_the_timer_keeps_going(service):
     assert service.auto_summary()['runs'][0]['error'] == record['error']
 
 
+def test_drain_waits_for_the_run_in_progress_and_refuses_new_ones(service):
+    from backend.assign_rules import write_json
+    write_json(service.auto_file, {'on': True, 'nextRun': '2020-01-01T00:00:00+05:30'})
+    assert service.due() is True
+
+    async def scenario():
+        steps = []
+
+        async def fake_run():  # a run that holds the lock, like run_once
+            async with service.lock:
+                await asyncio.sleep(0.05)
+                steps.append('run finished')
+        service.task = asyncio.create_task(fake_run())
+        await asyncio.sleep(0)  # the run has the lock now
+        await service.drain()
+        steps.append('drained')
+        assert steps == ['run finished', 'drained']
+        with pytest.raises(ValueError):
+            service.start_run()
+        assert await service.run_once('scheduled') is None  # a timer run that slipped in starts nothing
+    asyncio.run(scenario())
+    assert service.due() is False and service.excel.writes == []
+
+
+def test_drain_survives_a_failed_run(service):
+    async def scenario():
+        async def broken():
+            await asyncio.sleep(0.01)
+            raise RuntimeError('boom')
+        service.task = asyncio.create_task(broken())
+        await asyncio.sleep(0)
+        await service.drain()
+    asyncio.run(scenario())
+    assert service.draining is True
+
+
 # ---------- endpoints ----------
 
 def test_settings_round_trip_through_the_app(monkeypatch, tmp_path):

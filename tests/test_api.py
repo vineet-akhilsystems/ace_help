@@ -22,6 +22,133 @@ def test_local_only_requests(monkeypatch):
         assert client.get('/health').json()['saveEnabled'] is False
 
 
+class FakeLock:
+    def __init__(self, held=False):
+        self.held = held
+
+    def locked(self):
+        return self.held
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+
+class FakePage:
+    def __init__(self, closed=False):
+        self.closed = closed
+
+    def is_closed(self):
+        return self.closed
+
+
+class FakeBrowser:
+    def __init__(self, connected=True):
+        self.connected = connected
+
+    def is_connected(self):
+        return self.connected
+
+
+class FakeContext:
+    def __init__(self, pages):
+        self.pages = pages
+
+
+class FakeSession:
+    """The parts of app_session.Session that /health looks at."""
+    def __init__(self, pages=(), connected=True, reader_pages=()):
+        self.lock = FakeLock()
+        self.browser, self.context = (FakeBrowser(connected), FakeContext(list(pages))) if pages else (None, None)
+        self.reader, self.reader_context = FakeBrowser(), FakeContext(list(reader_pages))
+
+    async def close(self):
+        pass
+
+
+def quiet_app(monkeypatch):
+    """Nothing going on: no locks, runs, drafts, ACE tabs or recent requests."""
+    from backend import main
+    from backend.services import agent_drafts
+    monkeypatch.setattr(agent_drafts, 'current', None)
+    monkeypatch.setattr(main, 'planning_lock', FakeLock())
+    monkeypatch.setattr(main, 'session', FakeSession())
+    monkeypatch.setattr(main, 'agent_session', FakeSession())
+    monkeypatch.setattr(main.assign_service, 'lock', FakeLock())
+    monkeypatch.setattr(main.assign_service, 'running', None)
+    monkeypatch.setattr(main, 'last_activity', None)
+    return main
+
+
+def test_health_reports_busy(monkeypatch):
+    main = quiet_app(monkeypatch)
+    with TestClient(app) as client:
+        assert client.get('/health').json()['busy'] is False
+        monkeypatch.setattr(main, 'planning_lock', FakeLock(True))
+        assert client.get('/health').json()['busy'] is True
+        monkeypatch.setattr(main, 'planning_lock', FakeLock())
+        from backend.services import agent_drafts
+        monkeypatch.setattr(agent_drafts, 'current', object())
+        assert client.get('/health').json()['busy'] is True
+        monkeypatch.setattr(agent_drafts, 'current', None)
+        monkeypatch.setattr(main.assign_service, 'running', {'reason': 'manual'})
+        assert client.get('/health').json()['busy'] is True
+        monkeypatch.setattr(main.assign_service, 'running', None)
+        monkeypatch.setattr(main.assign_service, 'lock', FakeLock(True))
+        assert client.get('/health').json()['busy'] is True
+        monkeypatch.setattr(main.assign_service, 'lock', FakeLock())
+        main.agent_session.lock.held = True
+        assert client.get('/health').json()['busy'] is True
+        main.agent_session.lock.held = False
+        health = client.get('/health').json()
+        assert health['busy'] is False and health['status'] == 'ok' and 'saveEnabled' in health
+
+
+def test_health_is_busy_while_an_ace_tab_is_open(monkeypatch):
+    main = quiet_app(monkeypatch)
+    with TestClient(app) as client:
+        monkeypatch.setattr(main, 'session', FakeSession(pages=[FakePage()]))
+        assert client.get('/health').json()['busy'] is True  # a filled day waiting for the user to save it
+        monkeypatch.setattr(main, 'session', FakeSession(pages=[FakePage(closed=True)]))
+        assert client.get('/health').json()['busy'] is False
+        monkeypatch.setattr(main, 'session', FakeSession(pages=[FakePage()], connected=False))
+        assert client.get('/health').json()['busy'] is False  # the user closed the ACE window
+        monkeypatch.setattr(main, 'session', FakeSession(reader_pages=[FakePage()]))
+        assert client.get('/health').json()['busy'] is False  # the hidden reader is not the user's
+        monkeypatch.setattr(main, 'agent_session', FakeSession(pages=[FakePage()]))
+        assert client.get('/health').json()['busy'] is True
+
+        class Broken:
+            lock = FakeLock()
+
+            async def close(self):
+                pass
+
+            @property
+            def context(self):
+                raise RuntimeError('browser gone')
+        monkeypatch.setattr(main, 'agent_session', Broken())
+        assert client.get('/health').json()['busy'] is True  # unknown: do not restart
+
+
+def test_health_is_busy_for_15_minutes_after_a_request(monkeypatch):
+    main = quiet_app(monkeypatch)
+    now = [1000.0]
+    monkeypatch.setattr(main, 'clock', lambda: now[0])
+    assert main.QUIET_SECONDS == 900
+    with TestClient(app) as client:
+        client.get('/health')
+        client.get('/assign/auto', headers=HEADERS)  # background polls of an open page do not count
+        assert client.get('/health').json()['busy'] is False
+        client.post('/validate', json=[], headers=HEADERS)
+        now[0] += 899
+        assert client.get('/health').json()['busy'] is True
+        now[0] += 2
+        assert client.get('/health').json()['busy'] is False
+
+
 def test_dynamic_port_selection():
     import socket
     from backend.run import find_available_port, is_port_available

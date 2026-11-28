@@ -1,7 +1,8 @@
 # Pulls the latest app code from GitHub (branch main). Personal settings are never touched: .env (your login and
 # choices) and runtime\ (saved logins, drafts, logs) are not part of the code, and git never changes them.
 # Skips quietly, leaving everything as it is, when: git is missing, this copy is not on main, a code file was edited
-# on this PC, GitHub cannot be reached, or the app is running (the update then waits for the next start).
+# on this PC, GitHub cannot be reached, or the app is running (the update then waits for the next start; the desktop
+# launcher, backend\launcher.py, restarts itself for it once the app is idle).
 # Run by start.ps1 on every start and, on PCs set up with install.ps1, every hour by the "ACE Assistant update" task.
 $ErrorActionPreference = 'Continue'
 Set-Location $PSScriptRoot

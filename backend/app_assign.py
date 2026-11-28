@@ -157,6 +157,7 @@ class AssignService:
         self.lock = asyncio.Lock()
         self.running = None  # the run going now: {reason, since, total, current}
         self.stopping = False  # Stop was pressed; the run ends after the ticket in progress
+        self.draining = False  # the app is closing: no new runs start
         self.task = None
         self.cache = {}  # source -> (columns, rows) from the last read
         self.ledger_file, self.auto_file, self.test_sheet = LEDGER_FILE, AUTO_FILE, TEST_SHEET
@@ -339,6 +340,8 @@ class AssignService:
     def start_run(self, count=None):
         """Run now, in the background so it can be stopped: the first `count` waiting rows in sheet order (all when
         None), including those set aside at switch-on."""
+        if self.draining:
+            raise ValueError('The app is closing. Run it again after it has started.')
         if self.running or self.lock.locked():
             raise ValueError('A run is already going. Stop it or wait for it to finish.')
         self.running = {'reason': 'manual', 'since': now_iso(), 'total': 0, 'current': 0}
@@ -358,6 +361,8 @@ class AssignService:
 
     async def run_once(self, reason='scheduled', everything=False, count=None):
         async with self.lock:
+            if self.draining:
+                return None  # the app is closing; a timer run that slipped in starts nothing
             self.running = {'reason': reason, 'since': now_iso(), 'total': 0, 'current': 0}
             record = {'at': now_iso(), 'reason': reason, 'created': [], 'duplicate': [], 'held': [], 'failed': [],
                       'written': []}
@@ -417,11 +422,26 @@ class AssignService:
                      'duplicate' if r['status'] == 'duplicate' else 'failed')
             record[group].append(item)
 
+    def due(self):
+        state = self.auto_state()
+        return bool(not self.draining and state['on'] and state['nextRun']
+                    and datetime.fromisoformat(state['nextRun']) <= datetime.now().astimezone())
+
     async def loop(self):
         """Checks every 30 seconds whether a run is due; started with the app."""
         while True:
             await asyncio.sleep(30)
-            state = self.auto_state()
-            due = state['on'] and state['nextRun'] and datetime.fromisoformat(state['nextRun']) <= datetime.now().astimezone()
-            if due:
+            if self.due():
                 await self.run_once()
+
+    async def drain(self):
+        """On shutdown: start no new runs and wait for the one going now, so a ticket is never cut off mid-save."""
+        self.draining = True
+        task = self.task
+        if task and not task.done():
+            try:
+                await task
+            except Exception:  # its own error is recorded by run_once; closing goes on
+                pass
+        async with self.lock:
+            pass
