@@ -6,6 +6,8 @@
 3. Start the server, open the browser, and put an icon by the clock with Open and Quit.
 4. While it runs, check for a newer version (10 minutes after start, then every hour). When one is waiting and the
    app is idle, stop and start a fresh launcher with --after-update, which gets and builds it like a normal start.
+5. Once a day, an hour into the user's shift, check the last working day in ACE and show a tray reminder when it is
+   not filled (Settings: "Remind me…").
 Everything printed goes to runtime/app.log; a failure shows a message that points there.
 """
 import json
@@ -16,10 +18,10 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from backend.config import NO_WINDOW, ROOT, RUNTIME
+from backend.config import NO_WINDOW, ROOT, RUNTIME, setting
 
 HOST = '127.0.0.1'
 ICON = ROOT / 'assets' / 'ace.ico'
@@ -36,6 +38,11 @@ FAILED_FILE = RUNTIME / 'self_update.json'  # {"failedTarget": <origin/main sha>
 MUTEX_NAME = 'Local\\ACEAssistantLauncher'
 ERROR_ALREADY_EXISTS = 183
 RESTART = False  # set by watch_updates: main() starts a fresh launcher once the server has stopped
+REMINDER_FILE = RUNTIME / 'reminder.json'  # {"day": the date a reminder check last completed}
+REMINDER_EVERY = 900  # seconds between reminder checks
+REMINDER_TRIES = 4  # ACE checks per day before giving up (ACE down, login wrong)
+NOT_FILLED = {'missing': "isn't filled in ACE yet", 'partial': 'is only partly filled in ACE',
+              'failed': 'could not be filled in ACE'}
 
 
 def note(text: str) -> None:
@@ -209,6 +216,73 @@ def watch_updates(server, url: str, icon_holder: dict, pause=wait_while_serving)
             return
 
 
+def last_working_day(today: date) -> date:
+    from backend.app_rules import is_working_day
+    day = today - timedelta(days=1)
+    while not is_working_day(day):
+        day -= timedelta(days=1)
+    return day
+
+
+def reminder_due(now: datetime, shift: str, checked_day: str | None) -> bool:
+    """Once a day, from an hour into the shift (10:00 for the 9 am shift, 11:00 for the 10 am shift)."""
+    return checked_day != now.date().isoformat() and now.hour >= (10 if shift.strip() == '9' else 11)
+
+
+def reminder_text(day: date, status: str | None) -> str | None:
+    phrase = NOT_FILLED.get(status or '')
+    return f'{day:%a %d %b} {phrase}. Open ACE Assistant and draft it in the Timesheet tab.' if phrase else None
+
+
+def reminder_wanted() -> bool:
+    signed_in = setting('ACE_USERNAME', legacy='USERNAME') and setting('ACE_PASSWORD', legacy='PASSWORD')
+    return bool(signed_in) and setting('ACE_REMINDER', '1').strip().lower() not in ('0', 'false', 'no', 'off')
+
+
+def checked_day() -> str | None:
+    try:
+        return json.loads(REMINDER_FILE.read_text(encoding='utf-8')).get('day')
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def check_day(url: str, day: date) -> dict | None:
+    """The app's own ACE check of one day (POST /status/check-day); None when ACE is busy or cannot be read."""
+    request = urllib.request.Request(url + '/status/check-day', data=json.dumps({'day': day.isoformat()}).encode(),
+                                     headers={'Content-Type': 'application/json', 'X-ACE-Client': '1'})
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            return json.loads(response.read())
+    except (OSError, ValueError):
+        return None
+
+
+def watch_reminders(server, url: str, icon_holder: dict, pause=wait_while_serving, now=datetime.now,
+                    check=check_day) -> None:
+    """Tray reminder when the last working day is not filled in ACE: checked once a day, quietly."""
+    tries = {}
+    while pause(server, REMINDER_EVERY):
+        current = now()
+        today = current.date().isoformat()
+        if not reminder_wanted() or not reminder_due(current, setting('ACE_SHIFT', '10'), checked_day()):
+            continue
+        if tries.get(today, 0) >= REMINDER_TRIES:
+            continue
+        tries[today] = tries.get(today, 0) + 1
+        day = last_working_day(current.date())
+        result = check(url, day)
+        if result is None:
+            continue  # ACE busy or unreachable: try again later today
+        REMINDER_FILE.write_text(json.dumps({'day': today}), encoding='utf-8')
+        text = reminder_text(day, result.get('status'))
+        icon = icon_holder.get('icon')
+        if text and icon:
+            try:
+                icon.notify(text, TITLE)
+            except Exception as exc:  # the message is only a courtesy
+                note(f'could not show the reminder: {exc!r}')
+
+
 def running_url() -> str | None:
     """The address of an ACE Assistant already running on this PC, if any."""
     try:
@@ -338,6 +412,7 @@ def serve(open_browser: bool = True, notice: str | None = None, watch: bool = Fa
     threading.Thread(target=tray, daemon=True).start()
     if watch:
         threading.Thread(target=watch_updates, args=(server, url, icon_holder), daemon=True).start()
+        threading.Thread(target=watch_reminders, args=(server, url, icon_holder), daemon=True).start()
     try:
         server.run()
     finally:

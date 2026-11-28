@@ -3,6 +3,7 @@ import {ACE_FIELDS, ACE_MODULES, ACE_STATUSES, EMPLOYEES, SKIP, distinctValues, 
   mappingRows, matchEmployee, matchModule, missingColumns, resolveModule, resolvePerson, sheetDrafts, taskDraft, withDefaults} from './assign';
 import {readStored} from './agent';
 import {api} from './api';
+import {PageHeader} from './layout';
 
 const SETTINGS_KEY = 'ace.assign.settings';
 const SOURCES = {fixed: 'Same value every time', column: 'From a sheet column', template: 'Combine sheet columns'};
@@ -257,13 +258,11 @@ export function TicketAssign({modeSwitch}) {
   };
 
   return <div className="app">
-    <header><div className="brand-group">
-      <span className="brand"><span className="logo">a.</span> ACE <span className="brand-sub">/ ticket assignment</span></span>
-      {modeSwitch}
-    </div></header>
+    {modeSwitch}
+    <PageHeader title="Ticket assignment"
+      description="Create one ACE ticket per new row of the bug sheet and write its ASPL number back into the sheet."/>
     <main className="dash">
       <section className="panel dash-summary">
-        <h2>Assign tickets from the sheet</h2>
         <p>Reads the sheet, keeps rows whose {settings.statusColumn} is picked under Settings → Statuses
           ({Object.entries(settings.statuses).filter(([, v]) => v !== SKIP).map(([k, v]) => `${k} → ${v}`).join(', ') || 'none yet'}) and
           whose {settings.ticketColumn} is empty, and creates one ACE ticket per row using the settings below. The only thing ever written back is the new ASPL number in {settings.ticketColumn}.</p>

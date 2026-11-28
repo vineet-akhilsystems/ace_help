@@ -49,6 +49,9 @@ class SettingsUpdate(StrictModel):
     tsClient: str | None = Field(default=None, min_length=1, max_length=200)
     tsModule: str | None = Field(default=None, min_length=1, max_length=200)
     tsTaskName: str | None = None
+    # Tabs a person does not use (HR rarely needs ticket tools); omitted: the saved choice stays.
+    hiddenTabs: list[Literal['ideas', 'tasks', 'assign']] | None = None
+    reminder: bool | None = None  # tray reminder when the last working day is not filled
 
 
 def ace_lists() -> dict:
@@ -79,6 +82,18 @@ def unknown_ace_field(plans) -> str | None:
                 if lists.get(kind) and not ace_option(value, lists[kind]):
                     return f"'{value}' is not an ACE {kind}. Choose it again in Settings."
     return None
+
+
+HIDEABLE_TABS = ('ideas', 'tasks', 'assign')
+
+
+def hidden_tabs() -> list[str]:
+    return [t for t in setting('ACE_HIDDEN_TABS').split(',') if t.strip() in HIDEABLE_TABS]
+
+
+def reminder_on() -> bool:
+    """The daily "last working day is not filled" tray reminder; on unless switched off."""
+    return setting('ACE_REMINDER', '1').strip().lower() not in ('0', 'false', 'no', 'off')
 
 
 def drives() -> list[str]:
@@ -117,6 +132,8 @@ def read_settings() -> dict:
         'clients': lists.get('client', []),
         'modules': lists.get('module', []),
         'speechKeySaved': bool(setting('SARVAM_API_KEY')),
+        'hiddenTabs': hidden_tabs(),
+        'reminder': reminder_on(),
         'configured': bool(username and setting('ACE_PASSWORD', legacy='PASSWORD') and name),
     }
 
@@ -171,6 +188,10 @@ def save_settings(update: SettingsUpdate, save=save_setting) -> dict:
     if update.tsTaskName is not None:
         save('ACE_TS_TASKNAME', update.tsTaskName)
     save('ACE_TIMESHEET_AUTOSAVE', '1'if update.autoSave else '0')
+    if update.hiddenTabs is not None:
+        save('ACE_HIDDEN_TABS', ','.join(dict.fromkeys(update.hiddenTabs)))
+    if update.reminder is not None:
+        save('ACE_REMINDER', '1' if update.reminder else '0')
     if update.speechKey:
         save('SARVAM_API_KEY', update.speechKey)
     if login_changed:

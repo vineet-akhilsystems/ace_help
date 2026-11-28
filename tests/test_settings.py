@@ -179,3 +179,52 @@ def test_read_settings_reports_ace_fields_and_choices(env, monkeypatch):
     monkeypatch.setenv('ACE_TS_TASKNAME', 'Meeting')
     body = app_settings.read_settings()
     assert (body['tsClient'], body['tsTaskName']) == ('Akhil HR', 'Meeting')
+
+
+def test_hidden_tabs_and_reminder_are_saved_only_when_sent(env, tmp_path):
+    saved = {}
+    app_settings.save_settings(update(tmp_path), save=lambda k, v: saved.update({k: v}))
+    assert 'ACE_HIDDEN_TABS' not in saved and 'ACE_REMINDER' not in saved
+    app_settings.save_settings(update(tmp_path, hiddenTabs=['ideas', 'assign', 'ideas'], reminder=False),
+                               save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_HIDDEN_TABS'] == 'ideas,assign' and saved['ACE_REMINDER'] == '0'
+    with pytest.raises(ValueError):
+        update(tmp_path, hiddenTabs=['dashboard'])  # the Dashboard, Timesheet and Settings always stay
+
+
+def test_read_settings_reports_hidden_tabs_and_reminder(env):
+    assert app_settings.read_settings()['hiddenTabs'] == [] and app_settings.read_settings()['reminder'] is True
+    env.update({'ACE_HIDDEN_TABS': 'assign,bogus', 'ACE_REMINDER': '0'})
+    body = app_settings.read_settings()
+    assert body['hiddenTabs'] == ['assign'] and body['reminder'] is False
+
+
+def test_test_login_reports_plainly(monkeypatch):
+    from backend.app_session import PortalError
+
+    class FakeCheck:
+        outcome = None
+
+        def __init__(self, state):
+            self.state_file = main.RUNTIME / state
+
+        async def background(self, path):
+            if FakeCheck.outcome:
+                raise FakeCheck.outcome
+
+        async def close(self):
+            pass
+    monkeypatch.setattr(main, 'Session', FakeCheck)
+    with TestClient(main.app) as client:
+        assert client.post('/settings/test-login', headers=HEADERS).json()['ok'] is True
+        FakeCheck.outcome = PortalError('ACE login did not complete. Check credentials or finish login in the browser.')
+        wrong = client.post('/settings/test-login', headers=HEADERS)
+        assert wrong.status_code == 409 and 'did not accept this user name and password' in wrong.json()['detail']
+        FakeCheck.outcome = TimeoutError('net::ERR_NAME_NOT_RESOLVED')
+        assert 'Could not reach ACE' in client.post('/settings/test-login', headers=HEADERS).json()['detail']
+
+
+def test_health_says_which_version_runs():
+    with TestClient(main.app) as client:
+        version = client.get('/health').json()['version']
+    assert version is None or (version['commit'] and not version['note'].lower().startswith('feat'))

@@ -1,6 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {api, streamEvents} from './api';
 import {STATUS, leadingBlanks, pendingDays, progress, shiftMonth} from './status';
+import {PageHeader} from './layout';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const TILES = ['filled', 'partial', 'missing', 'failed', 'unchecked'];
@@ -62,15 +63,16 @@ export function Dashboard({modeSwitch, onFillDay, active}) {
   const busy = !!scan;
 
   return <div className="app">
-    <header>
-      <div className="brand-group">
-        <a className="brand" href="/"><span className="logo">a.</span> ACE <span className="brand-sub">/ daily workspace</span></a>
-        {modeSwitch}
-      </div>
-      <div className="dash-checked">
+    {modeSwitch}
+    <PageHeader title="Dashboard" description="Which working days of the month are saved in ACE, and which still need filling.">
+      <span className="dash-checked">
         {status?.lastChecked ? <>Last checked in ACE <b>{checkedTime(status.lastChecked)}</b></> : 'Not checked in ACE yet'}
-      </div>
-    </header>
+      </span>
+      <button className="ghost" disabled={busy || !status} onClick={() => checkAce(true)}
+        title="Opens ACE and re-reads every working day this month">Rescan whole month</button>
+      <button className="primary" disabled={busy || !status} onClick={() => checkAce(false)}
+        title="Opens ACE and reads Date of Report for new, pending and recent days">{busy ? 'Checking…' : 'Check ACE'}</button>
+    </PageHeader>
 
     <main className="dash">
       <section className="panel dash-summary">
@@ -78,12 +80,6 @@ export function Dashboard({modeSwitch, onFillDay, active}) {
           <div>
             <h2>{month ? monthName(month) : 'Loading…'}</h2>
             <p>{status ? `${status.counts.filled} of ${status.workingDays - status.counts.leave} working days filled so far` : ''}</p>
-          </div>
-          <div className="dash-actions">
-            <button className="ghost" disabled={busy || !status} onClick={() => checkAce(true)}
-              title="Opens ACE and re-reads every working day this month">Rescan whole month</button>
-            <button className="primary" disabled={busy || !status} onClick={() => checkAce(false)}
-              title="Opens ACE and reads Date of Report for new, pending and recent days">{busy ? 'Checking…' : 'Check ACE'}</button>
           </div>
         </div>
         {status && <>
@@ -116,7 +112,7 @@ export function Dashboard({modeSwitch, onFillDay, active}) {
                 className={'dash-day s-' + d.status + (selected === d.date ? ' picked' : '')}
                 title={d.reason} onClick={() => setSelected(d.date)}>
                 <b>{Number(d.date.slice(8))}</b>
-                {d.savedHours && <small>{d.savedHours}</small>}
+                {d.savedHours ? <small>{d.savedHours}</small> : open && <small className="dash-day-word">{STATUS[d.status]?.label}</small>}
               </button>;
             })}
           </div>

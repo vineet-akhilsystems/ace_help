@@ -24,7 +24,8 @@ export function settingsPayload(form) {
   return {username: form.username.trim(), password: form.password, name: form.name.trim(),
     gitAuthor: form.gitAuthor.trim(), sources: form.sources, folders: form.folders, agent: form.agent,
     speechKey: form.speechKey.trim(), autoSave: !!form.autoSave, shift: form.shift === '9' ? '9' : '10',
-    tsClient: form.tsClient.trim(), tsModule: form.tsModule.trim(), tsTaskName: form.tsTaskName};
+    tsClient: form.tsClient.trim(), tsModule: form.tsModule.trim(), tsTaskName: form.tsTaskName,
+    hiddenTabs: form.hiddenTabs || [], reminder: form.reminder !== false};
 }
 
 export function formFrom(settings) {
@@ -34,5 +35,24 @@ export function formFrom(settings) {
     shift: settings.shift === '9' ? '9' : '10',
     // Your own ACE timesheet fields; the defaults are the developers' values.
     tsClient: settings.tsClient || 'Augastam (New Product)', tsModule: settings.tsModule || 'Augastam ai',
-    tsTaskName: settings.tsTaskName || 'New Requirement'};
+    tsTaskName: settings.tsTaskName || 'New Requirement',
+    hiddenTabs: settings.hiddenTabs || [], reminder: settings.reminder !== false};
+}
+
+// Tabs a person may hide when they do not use them (Dashboard, Timesheet and Settings always stay).
+export const OPTIONAL_TABS = [
+  ['ideas', 'Ticket ideas', 'Finds work in your files that may need an ACE ticket (mostly for developers).'],
+  ['tasks', 'Create tasks', 'Drafts ACE tickets from your notes and creates the ones you pick.'],
+  ['assign', 'Ticket assignment', 'Creates tickets for other people from the team bug sheet (team leads).'],
+];
+
+// The tabs to show: hidden ones are left out unless it is the open one (a cross-tab jump may open it).
+export function visibleModes(modes, hidden = [], current = '') {
+  return modes.filter(([key]) => key === current || !hidden.includes(key));
+}
+
+// The "updated" note to show once after an update: null on the first run and when this version was already seen.
+export function updateNote(version, seenCommit) {
+  if (!version?.commit || !seenCommit || seenCommit === version.commit) return null;
+  return version.note || 'A new version is running.';
 }

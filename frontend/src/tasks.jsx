@@ -3,6 +3,7 @@ import {api} from './api';
 import {autoMarkDone, autoSaveIssues, taskIssues, snapOption, markDone, completionIssues, aceTask, groupIssues, TASK_REQUIRED, syncStatusNote, STATUS_NOTES, ownWorkDefaults} from './plan';
 import {useRecorder} from './recorder';
 import {readStored, writeStored} from './agent';
+import {PageHeader, Stepper} from './layout';
 
 const DEFAULTS_KEY = 'ace.taskDefaults';
 const FIELDS = [['taskType','Task Type'],['priority','Priority'],['frdNature','FRD Nature'],['status','Task Status']];
@@ -164,20 +165,11 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
     ...Object.fromEntries(blankFields.filter(f => !t[f]).map(f => [f, effective[f]]))})));
 
   return <div className="app">
-    <header>
-      <div className="brand-group">
-        <span className="brand"><span className="logo">a.</span> ACE <span className="brand-sub">/ task creator</span></span>
-        {modeSwitch}
-      </div>
-      <div className="rhythm-badge">
-        <span className="sun">👤</span> <span>Assign to</span> <strong>{meta.assignee || '…'}</strong>
-      </div>
-      <div className="steps-compact">
-        <span className="active">01 <b>Describe</b></span>
-        <span className={tasks.length?'active':''}>02 <b>Review</b></span>
-        <span className={filled?'active':''}>03 <b>Create in ACE</b></span>
-      </div>
-    </header>
+    {modeSwitch}
+    <PageHeader title="Create tasks"
+      description={`Turn your notes into ACE tickets assigned to ${meta.assignee || 'you'}. A ticket is saved only when you press Create selected in ACE (or Create & save in the Timesheet).`}>
+      <Stepper steps={['Describe', 'Review', 'Create in ACE']} current={filled ? 2 : tasks.length ? 1 : 0}/>
+    </PageHeader>
 
     <main className="workspace-main">
       <div className="col-compose">
@@ -354,10 +346,5 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
     <datalist id="ace-clients">{[...new Set(options?.client || [])].map(o=><option key={o} value={o}/>)}</datalist>
     <datalist id="ace-modules">{[...new Set(options?.module || [])].map(o=><option key={o} value={o}/>)}</datalist>
     {busy && <div role="status" className="status"><span className="spinner"/>{busy}</div>}
-    <footer>
-      <span>ACE TASK CREATOR</span>
-      <span>Saves the tickets you tick, or all drafts from the Timesheet</span>
-      <span>You review first, except Timesheet tickets.</span>
-    </footer>
   </div>;
 }

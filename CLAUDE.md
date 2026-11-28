@@ -77,7 +77,10 @@ reads them with `streamEvents` in `frontend/src/api.js`).
 - `app_settings.py` — the Settings tab (`GET/POST /settings`, `/settings/pick-folder`): ACE login, `ACE_ASSIGNEE`,
   `AGENT_CONTEXT_SOURCES` (`none` when all are off), `AGENT_SCAN_ROOT`, `AGENT_DEFAULT`, Sarvam key, written to `.env`
   with `save_setting` (values quoted so passwords survive; `.env` is read with `interpolate=False`). Secrets are
-  write-only. The frontend opens on Settings until a login and name are saved.
+  write-only. Also `ACE_HIDDEN_TABS` (ideas/tasks/assign a person does not use) and `ACE_REMINDER` (the launcher's
+  daily tray reminder, `watch_reminders`). Until a login and name are saved the frontend shows the three-step
+  `welcome.jsx` instead of the tabs; `POST /settings/test-login` signs in once in a throwaway hidden browser.
+  Without an AI helper, `POST /plan/notes` (`planner.notes_to_items`) turns notes into rows, one per line.
 - `app_rules.py` — business rules (see below). `app_models.py` — pydantic models (`StrictModel` forbids extra keys).
 - `services/providers.py` — `agent_json(agent, prompt, schema)` gets structured JSON from a local coding agent CLI
   (`agy`, `claude -p --json-schema`, `codex exec --output-schema`) with no tools; Codex is a `.cmd` shim, so its prompt
@@ -106,6 +109,9 @@ reads them with `streamEvents` in `frontend/src/api.js`).
 pass `{..., at: Date.now()}` props through `Root` (e.g. Timesheet "Create tickets" → `ticketJob` → Create tasks;
 saved tickets → `linked` → Timesheet rows tagged). Pure logic lives in `plan.js` / `agent.js` with vitest tests;
 keep new logic there rather than in components.
+Every tab renders the `modeSwitch` prop first (the shared `TopBar` in `layout.jsx`: brand, tabs, Help, ACE account)
+and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `design/ace_design.pen`: spacing only
+4/8/12/16/24/32/40 px, no text under 12px (the "Design system" block at the end of `style.css`).
 
 ## Rules that must hold
 

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {formFrom, settingsPayload, settingsProblems, toggleFolder} from './settings';
+import {OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems, toggleFolder, updateNote, visibleModes} from './settings';
 
 describe('toggleFolder', () => {
   it('adds at the end and removes regardless of case or trailing slash', () => {
@@ -59,5 +59,30 @@ describe('ACE timesheet fields', () => {
   it('need a client and a module', () => {
     const form = {username: 'asha', password: '', name: 'Asha Rao', folders: ['C:\Docs'], tsClient: ' ', tsModule: ''};
     expect(settingsProblems(form, true)).toEqual(['Choose your ACE client.', 'Choose your ACE module.']);
+  });
+});
+
+describe('tabs a person hides', () => {
+  const modes = [['dashboard', 'Dashboard'], ['timesheet', 'Timesheet'], ['ideas', 'Ticket ideas'],
+    ['tasks', 'Create tasks'], ['assign', 'Ticket assignment'], ['settings', 'Settings']];
+  it('leaves hidden tabs out, except the one that is open', () => {
+    expect(visibleModes(modes, ['ideas', 'assign']).map(m => m[0])).toEqual(['dashboard', 'timesheet', 'tasks', 'settings']);
+    expect(visibleModes(modes, ['tasks'], 'tasks').map(m => m[0])).toContain('tasks');
+    expect(OPTIONAL_TABS.map(t => t[0])).toEqual(['ideas', 'tasks', 'assign']);
+  });
+  it('round-trips hidden tabs and the reminder through the form', () => {
+    const form = formFrom({username: 'asha', hiddenTabs: ['assign'], reminder: false});
+    expect(settingsPayload(form)).toMatchObject({hiddenTabs: ['assign'], reminder: false});
+    expect(settingsPayload(formFrom({username: 'asha'}))).toMatchObject({hiddenTabs: [], reminder: true});
+  });
+});
+
+describe('updateNote', () => {
+  it('shows once, after the version changed', () => {
+    const version = {commit: 'b11ad57', note: 'Implement ACE job tracking'};
+    expect(updateNote(version, null)).toBeNull();  // first run: nothing to announce
+    expect(updateNote(version, 'b11ad57')).toBeNull();
+    expect(updateNote(version, '7227f73')).toBe('Implement ACE job tracking');
+    expect(updateNote(null, '7227f73')).toBeNull();
   });
 });

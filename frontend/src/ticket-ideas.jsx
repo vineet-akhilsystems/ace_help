@@ -1,6 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {api} from './api';
 import {ideaNotes} from './plan';
+import {PageHeader} from './layout';
 
 export function TicketIdeas({modeSwitch, onDraft}) {
   const [toDate, setToDate] = useState('');
@@ -38,14 +39,11 @@ export function TicketIdeas({modeSwitch, onDraft}) {
   const draft = () => onDraft(ideaNotes(selected.map(i => ideas.ideas[i]), manualNotes));
 
   return <div className="app">
-    <header><div className="brand-group">
-      <span className="brand"><span className="logo">a.</span> ACE <span className="brand-sub">/ ticket ideas</span></span>
-      {modeSwitch}
-    </div></header>
+    {modeSwitch}
+    <PageHeader title="Ticket ideas"
+      description="Find work in your commits, files and documents that may still need an ACE ticket, then pick what to draft."/>
     <main className="dash">
       <section className="panel dash-summary">
-        <h2>Find work that may need tickets</h2>
-        <p>See local code changes, new files and folders, repositories, documents and commits for each day. Review the activity and choose work that needs a ticket.</p>
         <div className="idea-controls">
           <label>From <input aria-label="Idea scan from date" type="date" value={fromDate} onChange={e => setFromDate(e.target.value)}/></label>
           <label>To <input aria-label="Idea scan to date" type="date" value={toDate} onChange={e => setToDate(e.target.value)}/></label>
@@ -63,6 +61,7 @@ export function TicketIdeas({modeSwitch, onDraft}) {
       {ideas && <section className="panel dash-summary">
         <h2>{ideas.total} activity {ideas.total === 1 ? 'item' : 'items'}</h2>
         <p>{ideas.note}</p>
+        {ideas.total === 0 && <p className="dash-muted">No ideas found for these dates. Try a wider date range, or write the work in “Work the scan may miss”.</p>}
         {ideas.truncated && <p className="warning">Showing the first {ideas.ideas.length} items. Narrow the date range to see more.</p>}
         <input className="idea-search" aria-label="Filter activity" placeholder="Filter by date, project or file" value={query}
           onChange={e => setQuery(e.target.value)}/>

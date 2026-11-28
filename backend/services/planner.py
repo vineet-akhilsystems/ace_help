@@ -82,3 +82,48 @@ def build_day_plan(day, items, warnings, activity_summary=None):
     return DayPlan(date=day, workplace=workplace(day),
                    totalHours=clock(minutes(times[-1][1]) - minutes(times[0][0])),
                    tasks=tasks, warnings=warnings, activitySummary=activity_summary)
+
+
+# "Make rows from my notes": turns what the person typed or said into rows without an AI helper.
+BULLET = re.compile(r'^\s*(?:[-*•–]|\d{1,2}[.)])\s*')
+DURATION = re.compile(r'[\s,(-]*\b(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?)\b\)?\s*$', re.I)
+KIND_WORDS = [(re.compile(r'\binterview', re.I), 'Conduct Interview'), (re.compile(r'\btraining\b', re.I), 'Training'),
+              (re.compile(r'\b(meeting|call|catch-?up|stand-?up)\b', re.I), 'Meeting'),
+              (re.compile(r'\b(document|documented|documentation)\b', re.I), 'Documentation'),
+              (re.compile(r'\b(test|tested|testing)\b', re.I), 'Testing')]
+NOTE_MAX = 480
+
+
+def notes_to_items(notes: str, tickets=(), max_items=12) -> tuple[list[PlannedItem], list[str]]:
+    """One row per line (or per ';' part of a single line), in the order written. A trailing "2h" or "30 min" sets
+    that row's length; a ticket number the person said tags the row; meetings, interviews and so on get that
+    Task Name."""
+    lines = [l for l in notes.splitlines() if l.strip()]
+    if len(lines) == 1 and ';' in lines[0]:
+        lines = lines[0].split(';')
+    items, warnings = [], []
+    for line in lines:
+        text = BULLET.sub('', line).strip()
+        duration = None
+        found = DURATION.search(text)
+        if found and found.start() > 0:
+            amount = float(found[1])
+            duration = round(amount * 60) if found[2].lower().startswith('h') else round(amount)
+            duration = duration if 1 <= duration <= 585 else None
+            text = text[:found.start()].strip()
+        text = humanize(TICKET_MENTION.sub('', text)).strip(' ,;:-')
+        if not text:
+            continue
+        text = text[0].upper() + text[1:]
+        if len(text) > NOTE_MAX:
+            text = text[:NOTE_MAX].rsplit(' ', 1)[0]
+        if text[-1] not in '.!?':
+            text += '.'
+        kind = next((name for pattern, name in KIND_WORDS if pattern.search(text)), None)
+        ticket = explicit_ticket(line, tickets)
+        items.append(PlannedItem(description=text, ticket=ticket, durationMinutes=duration, taskName=kind,
+                                 evidence='From your notes', reason='You named this ticket.' if ticket else None))
+    if len(items) > max_items:
+        warnings.append(f'Only the first {max_items} lines became rows; put the rest together in fewer lines.')
+        items = items[:max_items]
+    return items, warnings

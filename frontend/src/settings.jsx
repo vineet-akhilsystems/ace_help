@@ -1,6 +1,10 @@
 import React, {useEffect, useState} from 'react';
 import {api} from './api';
-import {formFrom, settingsPayload, settingsProblems, toggleFolder} from './settings';
+import {OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems, toggleFolder} from './settings';
+import {PageHeader} from './layout';
+
+const SECTIONS = [['account', 'Your ACE account'], ['sources', 'What the app may read'], ['folders', 'Folders and drives'],
+  ['timesheet', 'Timesheet'], ['tabs', 'Tabs'], ['ai', 'AI helper'], ['more', 'More (optional)']];
 
 // The Settings tab: everything a new user sets once, kept in their own .env on this PC.
 export function Settings({modeSwitch, onSaved}) {
@@ -10,13 +14,13 @@ export function Settings({modeSwitch, onSaved}) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [login, setLogin] = useState(null);  // {ok, text} from the last login check
 
   const load = body => { setSettings(body); setForm(formFrom(body)); };
   useEffect(() => { api('/settings').then(load).catch(e => setError(e.message)); }, []);
 
-  if (!form) return <div className="app"><header><div className="brand-group">
-    <span className="brand"><span className="logo">a.</span> ACE <span className="brand-sub">/ settings</span></span>
-    {modeSwitch}</div></header>
+  const header = action => <PageHeader title="Settings" description="Saved only on this computer. App updates never change them.">{action}</PageHeader>;
+  if (!form) return <div className="app">{modeSwitch}{header(null)}
     <main className="dash">{error ? <div role="alert" className="error">{error}</div> : <p>Loading settings…</p>}</main>
   </div>;
 
@@ -44,6 +48,12 @@ export function Settings({modeSwitch, onSaved}) {
     } catch (e) { setError(e.message); } finally { setBusy(''); }
   }
 
+  async function testLogin() {
+    setBusy('Signing in to ACE… (about 20 seconds)'); setLogin(null);
+    try { setLogin({ok: true, text: (await api('/settings/test-login', {})).message}); }
+    catch (e) { setLogin({ok: false, text: e.message}); } finally { setBusy(''); }
+  }
+
   async function save() {
     setBusy('Saving…'); setError(''); setMessage('');
     try {
@@ -53,21 +63,25 @@ export function Settings({modeSwitch, onSaved}) {
         ? 'Saved. Close ACE Assistant and open it again so it signs in to ACE with the new login.'
         : 'Saved. The next draft uses these settings.');
       onSaved?.(body.settings);
+      if (body.restart) await testLogin();  // a new login: say straight away whether ACE accepts it
     } catch (e) { setError(e.message); } finally { setBusy(''); }
   }
+  const showTab = (key, on) => set({hiddenTabs: on ? form.hiddenTabs.filter(t => t !== key) : [...form.hiddenTabs, key]});
 
   return <div className="app">
-    <header><div className="brand-group">
-      <span className="brand"><span className="logo">a.</span> ACE <span className="brand-sub">/ settings</span></span>
-      {modeSwitch}
-    </div></header>
-    <main className="dash settings">
-      {!settings.configured && <section className="panel dash-summary">
-        <h2>Welcome to ACE Assistant</h2>
-        <p>Fill in this page once. Your login and choices stay on this computer only, and app updates never change them.</p>
-      </section>}
-
-      <section className="panel dash-summary">
+    {modeSwitch}
+    {header(<>
+      {message && <span role="status" className="page-note">{message}</span>}
+      <button className="primary" disabled={!!busy || problems.length > 0} onClick={save}>{busy || 'Save settings'}</button>
+    </>)}
+    <main className="dash">
+     <div className="settings-layout">
+      <nav className="settings-nav" aria-label="Settings sections">
+        {SECTIONS.map(([id, label]) => <a key={id} href={'#settings-' + id}
+          onClick={e => { e.preventDefault(); document.getElementById('settings-' + id)?.scrollIntoView({behavior: 'smooth', block: 'start'}); }}>{label}</a>)}
+      </nav>
+      <div className="settings">
+      <section id="settings-account" className="panel dash-summary">
         <h3>Your ACE account</h3>
         <div className="settings-grid">
           <label>ACE user name<input value={form.username} autoComplete="username"
@@ -79,9 +93,15 @@ export function Settings({modeSwitch, onSaved}) {
             onChange={e => set({name: e.target.value})}/></label>
         </div>
         <small>Your name is ticked in “Assign To” on tickets you create, and is used to find tickets assigned to you.</small>
+        <div className="pick-tools">
+          <button disabled={!!busy || !settings.configured} onClick={testLogin}
+            title={settings.configured ? 'Signs in to ACE in the background to check the saved login. Changes nothing in ACE.' : 'Save your login first'}>
+            Test my ACE login</button>
+          {login && <span role="status" className={login.ok ? 'covered' : 'error-text'}>{login.ok ? '✓ ' : ''}{login.text}</span>}
+        </div>
       </section>
 
-      <section className="panel dash-summary">
+      <section id="settings-sources" className="panel dash-summary">
         <h3>What the app may look at to draft your day</h3>
         <p className="dash-muted">Only the day you are drafting is read, and nothing is sent anywhere except to the AI helper below.</p>
         {settings.sources.map(s => <label key={s.id} className="check settings-source">
@@ -91,7 +111,7 @@ export function Settings({modeSwitch, onSaved}) {
         </label>)}
       </section>
 
-      <section className="panel dash-summary">
+      <section id="settings-folders" className="panel dash-summary">
         <h3>Folders and drives</h3>
         <p className="dash-muted">The app looks at file names, documents and code changes you made in these places that day.
           The first one is your main folder.</p>
@@ -114,7 +134,7 @@ export function Settings({modeSwitch, onSaved}) {
         </div>
       </section>
 
-      <section className="panel dash-summary">
+      <section id="settings-timesheet" className="panel dash-summary">
         <h3>Timesheet</h3>
         <p className="dash-muted"><b>Your shift</b></p>
         {[['9', '9 am – 6 pm'], ['10', '10 am – 7 pm']].map(([value, label]) => <label key={value} className="check">
@@ -143,9 +163,22 @@ export function Settings({modeSwitch, onSaved}) {
           <input type="checkbox" checked={!!form.autoSave} onChange={e => set({autoSave: e.target.checked})}/>
           <span><b>Save timesheets in ACE automatically</b><br/><small>After Fill has checked every row, the app clicks Save in ACE and checks the saved rows. Off: you click Save in ACE yourself.</small></span>
         </label>
+        <label className="check settings-source">
+          <input type="checkbox" checked={form.reminder !== false} onChange={e => set({reminder: e.target.checked})}/>
+          <span><b>Remind me when a day isn't filled</b><br/><small>Once a day, an hour into your shift, a message by the clock says if your last working day is missing in ACE. Only when ACE Assistant was started from its shortcut.</small></span>
+        </label>
       </section>
 
-      <section className="panel dash-summary">
+      <section id="settings-tabs" className="panel dash-summary">
+        <h3>Tabs</h3>
+        <p className="dash-muted">Dashboard, Timesheet and Settings are always shown. Untick the tabs you don't use.</p>
+        {OPTIONAL_TABS.map(([key, label, help]) => <label key={key} className="check settings-source">
+          <input type="checkbox" checked={!form.hiddenTabs.includes(key)} onChange={e => showTab(key, e.target.checked)}/>
+          <span><b>{label}</b><br/><small>{help}</small></span>
+        </label>)}
+      </section>
+
+      <section id="settings-ai" className="panel dash-summary">
         <h3>AI helper</h3>
         {installedAgents.length ? installedAgents.map(a => <label key={a.id} className="check">
           <input type="radio" name="agent" checked={form.agent === a.id} onChange={() => set({agent: a.id})}/>{a.label}
@@ -154,7 +187,7 @@ export function Settings({modeSwitch, onSaved}) {
           You can still type or dictate your day in the Timesheet tab.</p>}
       </section>
 
-      <details className="panel dash-summary">
+      <details id="settings-more" className="panel dash-summary">
         <summary><h3 style={{display: 'inline'}}>More (optional)</h3></summary>
         <div className="settings-grid">
           <label>Voice typing key (Sarvam)<input type="password" value={form.speechKey}
@@ -171,6 +204,8 @@ export function Settings({modeSwitch, onSaved}) {
         {problems.length > 0 && <div className="warning">{problems.map(p => <div key={p}>{p}</div>)}</div>}
         <div><button className="primary" disabled={!!busy || problems.length > 0} onClick={save}>{busy || 'Save settings'}</button></div>
       </section>
+      </div>
+     </div>
     </main>
   </div>;
 }

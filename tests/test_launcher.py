@@ -295,3 +295,52 @@ def test_messages():
     assert launcher.BUSY_STARTING_MESSAGE == 'ACE Assistant is starting or updating; try again in a minute.'
     assert launcher.UPDATING_MESSAGE == 'Updating ACE Assistant to the latest version…'
     assert launcher.UPDATED_MESSAGE == 'ACE Assistant was updated. Refresh the page if it is open.'
+
+
+def test_last_working_day_skips_sunday():
+    from datetime import date
+    from backend.launcher import last_working_day
+    assert last_working_day(date(2026, 11, 30)) == date(2026, 11, 28)  # Monday -> Saturday
+    assert last_working_day(date(2026, 11, 28)) == date(2026, 11, 27)
+
+
+def test_reminder_is_due_once_a_day_an_hour_into_the_shift():
+    from datetime import datetime
+    from backend.launcher import reminder_due
+    assert not reminder_due(datetime(2026, 11, 28, 10, 30), '10', None)
+    assert reminder_due(datetime(2026, 11, 28, 11, 0), '10', None)
+    assert reminder_due(datetime(2026, 11, 28, 10, 0), '9', '2026-11-27')
+    assert not reminder_due(datetime(2026, 11, 28, 15, 0), '9', '2026-11-28')
+
+
+def test_reminder_text_only_for_days_that_need_filling():
+    from datetime import date
+    from backend.launcher import reminder_text
+    day = date(2026, 11, 27)
+    assert reminder_text(day, 'missing') == ("Fri 27 Nov isn't filled in ACE yet. "
+                                             'Open ACE Assistant and draft it in the Timesheet tab.')
+    assert 'partly' in reminder_text(day, 'partial')
+    assert all(reminder_text(day, s) is None for s in ('filled', 'leave', 'unchecked', None))
+
+
+def test_watch_reminders_notifies_once_and_retries_when_ace_is_busy(monkeypatch, tmp_path):
+    from datetime import datetime
+    import backend.launcher as launcher
+    monkeypatch.setattr(launcher, 'REMINDER_FILE', tmp_path / 'reminder.json')
+    monkeypatch.setattr(launcher, 'reminder_wanted', lambda: True)
+    monkeypatch.setattr(launcher, 'setting', lambda name, default='', legacy='': default)
+    answers = [None, {'status': 'missing'}, {'status': 'missing'}]
+    checked, shown = [], []
+    rounds = iter([True, True, True, False])
+
+    class Icon:
+        def notify(self, text, title):
+            shown.append(text)
+
+    def check(url, day):
+        checked.append(day)
+        return answers[len(checked) - 1]
+    launcher.watch_reminders(None, 'http://x', {'icon': Icon()}, pause=lambda s, d: next(rounds),
+                             now=lambda: datetime(2026, 11, 28, 12, 0), check=check)
+    assert len(checked) == 2  # busy once, then checked; not again the same day
+    assert shown == ["Fri 27 Nov isn't filled in ACE yet. Open ACE Assistant and draft it in the Timesheet tab."]

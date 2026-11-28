@@ -254,3 +254,19 @@ def test_health_names_the_ace_job_and_stop_asks_it_to_stop(monkeypatch):
         assert client.get('/health').json()['ace']['label'] == 'Reading your assigned tickets from ACE'
         answer = client.post('/ace/stop', headers={'X-ACE-Client': '1'}).json()
         assert answer == {'stopping': 'Reading your assigned tickets from ACE'} and main.session.stop_requested
+
+
+def test_plan_from_notes_makes_a_full_day_without_an_ai_helper(monkeypatch):
+    main = quiet_app(monkeypatch)
+    monkeypatch.setattr(main.portal, 'ticket_cache', [], raising=False)
+    monkeypatch.setattr(main.portal, 'load_cached_tickets', lambda: None)
+    with TestClient(app) as client:
+        body = client.post('/plan/notes', headers={'X-ACE-Client': '1'}, json={'days': [
+            {'date': '2026-11-27', 'notes': 'Interviewed two candidates\nPrepared payslips'},
+            {'date': '2026-11-29', 'notes': 'Sunday work'}]}).json()
+        assert len(body['plans']) == 1 and 'Sunday' in body['skipped'][0]
+        plan = body['plans'][0]
+        assert [t['description'] for t in plan['tasks']] == ['Interviewed two candidates.', 'Prepared payslips.']
+        assert plan['tasks'][0]['start'] in ('09:45', '09:50', '09:55', '10:00') and plan['totalHours'] >= '09:00'
+        empty = client.post('/plan/notes', headers={'X-ACE-Client': '1'}, json={'days': [{'date': '2026-11-27', 'notes': ' \n '}]})
+        assert empty.status_code == 422

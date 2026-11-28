@@ -9,6 +9,9 @@ import {TicketIdeas} from './ticket-ideas';
 import {TicketAssign} from './ticket-assign';
 import {Settings} from './settings.jsx';
 import {AceActivity} from './ace-activity';
+import {Welcome} from './welcome';
+import {PageHeader, Stepper, TopBar} from './layout';
+import {updateNote, visibleModes} from './settings';
 import './style.css';
 
 function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
@@ -169,6 +172,16 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
     setBusy(label); setError('');
     try {await fn();} catch(e) {setError(e.message);} finally {setBusy('');}
   }
+  // Rows from the person's own notes, one per line; works without an AI helper.
+  const notesFor = day => (range && perDayMode ? perDay[day] || '' : notes);
+  const hasNotes = range ? days.some(d => notesFor(d).trim()) : !!notes.trim();
+  async function buildFromNotes() {
+    await work('Making rows from your notes…', async () => {
+      const list = (range ? days : [date]).map(day => ({date: day, notes: notesFor(day)})).filter(d => d.notes.trim());
+      const result = await api('/plan/notes', {days: list});
+      setPlans(result.plans); setEdited({}); setNoWork([]); setSkipped(result.skipped || []); setFailed([]); setResults(null);
+    });
+  }
   function inView(day) {
     return range ? day >= date && day <= toDate : day === date;
   }
@@ -258,22 +271,11 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
   }
   const locked = !!busy || recording || fillAttempted;
   return <div className="app">
-    <header>
-      <div className="brand-group">
-        <a className="brand" href="/" onClick={e=>{if(fillAttempted)e.preventDefault();}}>
-          <span className="logo">a.</span> ACE <span className="brand-sub">/ daily workspace</span>
-        </a>
-        {modeSwitch}
-      </div>
-      <div className="rhythm-badge">
-        <span className="sun">↗</span> <strong>{shift?.start || '09:45'} start</strong> <span>9h to under 9h 30m · Contiguous daily rhythm</span>
-      </div>
-      <div className="steps-compact">
-        <span className="active">01 <b>Describe</b></span>
-        <span className={plans.length?'active':''}>02 <b>Review</b></span>
-        <span className={results?'active':''}>03 <b>Fill in ACE</b></span>
-      </div>
-    </header>
+    {modeSwitch}
+    <PageHeader title="Timesheet"
+      description={`Describe your day, review the rows, then fill them in ACE. Rows start at ${shift?.start || '09:45'} and add up to 9h – 9h 30m.`}>
+      <Stepper steps={['Describe', 'Review', 'Fill in ACE']} current={results ? 2 : plans.length ? 1 : 0}/>
+    </PageHeader>
 
     <main className="workspace-main">
       {/* LEFT COLUMN: Input controls, notes, and live streaming agent progress */}
@@ -314,7 +316,7 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
               <textarea
                 className="notes"
                 aria-label="Work notes"
-                placeholder={'Say or type what you worked on (optional — the assistant also auto-scans your git commits, touched files & created folders for this date)…'}
+                placeholder={'What did you work on? One line per task, for example:\nInterviewed two candidates for the nurse role 2h\nWeekly HR meeting 45 min'}
                 value={notes}
                 disabled={locked}
                 onChange={e=>setNotes(e.target.value)}
@@ -340,14 +342,16 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
             </div>
           </div>
           <div className="plan-action agent-action">
-            <span>Your coding agent reads your notes, commits and files</span>
+            <span>{agents.length ? 'Your AI helper reads your notes, meetings, email and files' : 'Write one line per task, e.g. “Interviewed two candidates 2h”'}</span>
             <div className="plan-buttons">
+              <button className={agents.length ? 'ghost' : 'primary'} disabled={locked || !hasNotes || !date || invalidRange} onClick={buildFromNotes}
+                title="Each line of your notes becomes one row; add “2h” or “30 min” at the end of a line to set its length">Make rows from my notes</button>
               <select aria-label="Agent" value={agent} disabled={locked || !agents.length} onChange={e=>setAgent(e.target.value)}>
-                {!agents.length && <option value="">No agent set up</option>}
+                {!agents.length && <option value="">No AI helper found</option>}
                 {agents.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
               </select>
               <button className="primary" disabled={locked || !agent || !date || invalidRange} onClick={buildWithAgent}
-                title={agents.length ? 'Your agent investigates the day and drafts it for review' : 'Run setup_agents.ps1 first'}>
+                title={agents.length ? 'Your agent investigates the day and drafts it for review' : 'No AI helper was found on this computer. Type or speak what you did in the box above instead, or ask IT to install Claude Code or Codex.'}>
                 {agentRunning?'Agent working…':'Draft with agent'} <span>✦</span>
               </button>
             </div>
@@ -408,7 +412,9 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
           <div className="standby panel">
             <div className="standby-icon">📋</div>
             <h3>Ready to plan your timesheet</h3>
-            <p>Pick a date on the left and click <b>Draft with agent</b>. You can leave notes completely empty — your agent reads your commits, changed files and daily notes for that day.</p>
+            {agents.length
+              ? <p>Pick a date on the left and click <b>Draft with agent</b>. You can leave the notes empty: your AI helper reads your meetings, email, files and notes for that day.</p>
+              : <p>Pick a date, write what you did on the left (one line per task), and click <b>Make rows from my notes</b>. The app sets the times for you.</p>}
             <div className="standby-tips">
               <span className="tip-badge">Pro-tip</span>
               <small>Tasks are formatted with ticket IDs and contiguous time intervals totaling 9h to under 9h 30m.</small>
@@ -572,7 +578,7 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
                     <>
                       <div className="fill-action-box">
                         <div>
-                          <strong>✅ Tasks successfully placed in ACE draft!</strong>
+                          <strong>The rows are in the ACE draft.</strong>
                           <p>Switch to your open ACE browser window, review the entries in the grid, and click the blue <b>Save</b> button to finalize.</p>
                         </div>
                       </div>
@@ -593,11 +599,6 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
     </main>
 
     {busy && <div role="status" className="status"><span className="spinner"/>{busy}</div>}
-    <footer>
-      <span>ACE TIMESHEET ASSISTANT</span>
-      <span>Daily total: 9h to under 9h 30m</span>
-      <span>Your review. Your final say.</span>
-    </footer>
   </div>;
 }
 
@@ -611,13 +612,23 @@ function Root() {
   const [ticketJob, setTicketJob] = useState(null);
   const [linked, setLinked] = useState(null);
   const [settingsAt, setSettingsAt] = useState(0);
-  // A new user (no ACE login or name saved yet) starts on Settings instead.
-  useEffect(() => { api('/settings').then(s => { if (!s.configured) setMode('settings'); }).catch(() => {}); }, []);
+  const [setup, setSetup] = useState(null);  // {configured, hiddenTabs} from /settings
+  const [updated, setUpdated] = useState(null);
+  // A new user (no ACE login or name saved yet) gets the three-step welcome instead of the tabs.
+  useEffect(() => { api('/settings').then(setSetup).catch(() => setSetup({configured: true, hiddenTabs: []})); }, []);
+  // After the app updated itself, say so once.
+  useEffect(() => {
+    api('/health').then(h => {
+      let seen = null;
+      try { seen = localStorage.getItem('ace-seen-version'); localStorage.setItem('ace-seen-version', h.version?.commit || ''); } catch { /* private window */ }
+      setUpdated(updateNote(h.version, seen));
+    }).catch(() => {});
+  }, []);
+  if (!setup) return <div className="boot" aria-label="Loading ACE Assistant"><span className="logo">a.</span></div>;
+  if (!setup.configured) return <Welcome onDone={s => {setSetup(s); setMode('dashboard'); setSettingsAt(Date.now());}}/>;
   // All screens stay mounted so switching never discards a plan or an open fill.
-  const modeSwitch = <div className="switch mode-switch" role="tablist" aria-label="Workspace">
-    {MODES.map(([key, label]) => <button key={key} role="tab" aria-selected={mode===key}
-      className={mode===key?'selected':''} onClick={()=>setMode(key)}>{label}</button>)}
-  </div>;
+  // The shared top bar; each tab renders it first, then its own PageHeader.
+  const modeSwitch = <TopBar tabs={visibleModes(MODES, setup.hiddenTabs, mode)} mode={mode} onMode={setMode} account={setup.name}/>;
   const fillDay = date => {setJump({date, at: Date.now()}); setMode('timesheet');};
   const draftIdeas = notes => {setIdeaNotes({notes, at: Date.now()}); setMode('tasks');};
   const createTickets = rows => {setTicketJob({rows, at: Date.now()}); setMode('tasks');};
@@ -628,8 +639,12 @@ function Root() {
     <div hidden={mode!=='ideas'}><TicketIdeas modeSwitch={modeSwitch} onDraft={draftIdeas}/></div>
     <div hidden={mode!=='tasks'}><TaskApp modeSwitch={modeSwitch} ideaNotes={ideaNotes} ticketJob={ticketJob} onLinked={ticketsLinked} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='assign'}><TicketAssign modeSwitch={modeSwitch}/></div>
-    <div hidden={mode!=='settings'}><Settings modeSwitch={modeSwitch} onSaved={() => setSettingsAt(Date.now())}/></div>
+    <div hidden={mode!=='settings'}><Settings modeSwitch={modeSwitch} onSaved={s => {setSetup(s); setSettingsAt(Date.now());}}/></div>
     <AceActivity/>
+    {updated && <div role="status" className="update-note">
+      <span><b>ACE Assistant was updated.</b> {updated}</span>
+      <button className="ghost" onClick={() => setUpdated(null)}>OK</button>
+    </div>}
   </>;
 }
 

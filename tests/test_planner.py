@@ -62,3 +62,29 @@ def test_soften_keeps_entries_plain_and_modest():
         == 'I worked on the report and led the review, using the old API.'
     plain = 'I fixed the vitals chart on the summary screen; testing is still in progress.'
     assert planner.soften(plain) == plain and planner.humanize(plain) == plain
+
+
+def test_notes_become_rows_without_an_ai_helper():
+    from types import SimpleNamespace
+    from backend.services.planner import notes_to_items
+    notes = """- interviewed two candidates for the nurse role 2h
+    * Weekly HR meeting with the team (45 min)
+    1. updated the leave policy document for ASPL-172905
+
+    prepared payslips for November"""
+    tickets = [SimpleNamespace(ticket='ASPL-172905')]
+    items, warnings = notes_to_items(notes, tickets)
+    assert [i.description for i in items] == [
+        'Interviewed two candidates for the nurse role.', 'Weekly HR meeting with the team.',
+        'Updated the leave policy document.', 'Prepared payslips for November.']
+    assert [i.durationMinutes for i in items] == [120, 45, None, None]
+    assert [i.taskName for i in items] == ['Conduct Interview', 'Meeting', 'Documentation', None]
+    assert items[2].ticket == 'ASPL-172905' and warnings == []
+
+
+def test_one_line_of_notes_splits_on_semicolons_and_caps_rows():
+    from backend.services.planner import notes_to_items
+    items, _ = notes_to_items('checked the report; sent it to finance')
+    assert [i.description for i in items] == ['Checked the report.', 'Sent it to finance.']
+    items, warnings = notes_to_items('\n'.join(f'task {n}' for n in range(15)))
+    assert len(items) == 12 and 'first 12' in warnings[0]

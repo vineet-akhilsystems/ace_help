@@ -31,7 +31,7 @@ from backend.assign_rules import (SETTINGS_FILE as ASSIGN_SETTINGS_FILE, AssignS
                                   load_settings as load_assign_settings, save_settings as save_assign_settings)
 from backend.services.excel_online import ExcelOnline
 from backend import app_settings
-from backend.config import ROOT, RUNTIME, save_setting, setting, timesheet_autosave
+from backend.config import NO_WINDOW, ROOT, RUNTIME, save_setting, setting, timesheet_autosave
 from backend.app_rules import clock as clock_text, is_working_day, shift_window, today_ist, working_dates
 from backend.app_models import DayPlan, ts_client, ts_module
 from backend.services.ticket_ideas import find_ticket_ideas
@@ -170,7 +170,7 @@ def app_busy() -> bool:
 async def health():
     lo, hi = shift_window()
     return {'status': 'ok', 'today': today_ist().isoformat(), 'saveEnabled': timesheet_autosave(),
-            'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}, 'busy': app_busy(), 'ace': getattr(session, 'activity', None), 'shift': {'start': clock_text(lo), 'earliest': clock_text(lo), 'latest': clock_text(hi)}}
+            'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}, 'busy': app_busy(), 'ace': getattr(session, 'activity', None), 'version': app_version(), 'shift': {'start': clock_text(lo), 'earliest': clock_text(lo), 'latest': clock_text(hi)}}
 
 
 @app.get('/settings')
@@ -191,6 +191,50 @@ async def ace_stop():
     """Stop the running ACE job at its next safe point: between days or tickets, never halfway through one."""
     label = request_stop(session)
     return {'stopping': label}
+
+
+LOGIN_CHECK = 'login_check.json'  # a throwaway login, so the test never reuses saved cookies
+
+
+@app.post('/settings/test-login')
+async def settings_test_login():
+    """Signs in to ACE with the saved user name and password in a separate hidden browser. Changes nothing in ACE."""
+    check = Session(state=LOGIN_CHECK)
+    check.state_file.unlink(missing_ok=True)
+    try:
+        await check.background('/TimeSheet/TimeSheet.aspx?Mpg=P3')
+    except PortalError as exc:
+        if 'did not complete' in str(exc) or 'expired' in str(exc) or 'USERNAME' in str(exc):
+            raise PortalError('ACE did not accept this user name and password. Check them, save, and test again.') from None
+        raise
+    except Exception:
+        raise PortalError('Could not reach ACE. Check your internet or office network, then test again.') from None
+    finally:
+        try:
+            await check.close()
+        except Exception:
+            pass
+        check.state_file.unlink(missing_ok=True)
+    return {'ok': True, 'message': 'Signed in to ACE. Your login works.'}
+
+
+_version = None
+
+
+def app_version() -> dict | None:
+    """The running code's commit and a plain one-line note of what it changed, for the "Updated" note."""
+    global _version
+    if _version is None:
+        try:
+            import subprocess
+            out = subprocess.run(['git', 'log', '-1', '--format=%h%x09%s'], cwd=ROOT, capture_output=True,
+                                 text=True, timeout=5, **NO_WINDOW).stdout.strip()
+            commit, subject = out.split('\t', 1)
+            subject = re.sub(r'^\w+(\([^)]*\))?!?:\s*', '', subject)
+            _version = {'commit': commit, 'note': subject[:1].upper() + subject[1:]}
+        except Exception:
+            _version = {}
+    return _version or None
 
 
 @app.post('/settings/pick-folder')
@@ -244,6 +288,34 @@ async def ticket_ideas(request: TicketIdeaRequest):
     if request.fromDate > request.toDate or request.toDate > today_ist() or request.toDate - request.fromDate > timedelta(days=30):
         raise HTTPException(422, 'Choose up to 31 past or current days in order.')
     return await asyncio.to_thread(find_ticket_ideas, request.fromDate, request.toDate)
+
+
+class NotesDay(BaseModel):
+    date: date
+    notes: str = Field(min_length=1, max_length=20000)
+
+
+class NotesPlanRequest(BaseModel):
+    days: list[NotesDay] = Field(min_length=1, max_length=31)
+
+
+@app.post('/plan/notes')
+async def plan_from_notes(request: NotesPlanRequest):
+    """Rows from the person's own notes, one per line, with times set by the usual day rules. No AI helper needed."""
+    from backend.services.planner import build_day_plan, notes_to_items
+    if not getattr(portal, 'ticket_cache', None):
+        portal.load_cached_tickets()  # the Assigned list read earlier; no slow lookup here
+    tickets = getattr(portal, 'ticket_cache', None) or []
+    plans, skipped = [], []
+    for day in request.days:
+        if not is_working_day(day.date):
+            skipped.append(f'{day.date:%a %d %b} is a Sunday, so it was skipped.')
+            continue
+        items, warnings = notes_to_items(day.notes, tickets)
+        if not items:
+            raise HTTPException(422, f'Write at least one line about what you did on {day.date:%d %b}.')
+        plans.append(build_day_plan(day.date, items, warnings, 'Made from your notes. Check each row.'))
+    return {'plans': plans, 'skipped': skipped}
 
 
 @app.post('/validate')
