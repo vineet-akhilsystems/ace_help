@@ -54,6 +54,8 @@ function Step-Build {
 function Step-Agents {
     # Connects every AI helper already installed (Claude Code, Codex, Antigravity). Helpers installed later are
     # connected from the app (welcome step "AI helper" or Settings). Never fatal: the app works without one.
+    # ACE_SKIP_AGENT_SETUP=1 (tests on a developer PC) keeps the AI helpers pointed at the developer's own copy.
+    if ($env:ACE_SKIP_AGENT_SETUP) { Write-Host 'Connecting AI helpers skipped (ACE_SKIP_AGENT_SETUP).'; return }
     try { & (Join-Path $PSScriptRoot 'setup_agents.ps1') } catch { Write-Host "AI helpers not connected yet: $_" }
 }
 
