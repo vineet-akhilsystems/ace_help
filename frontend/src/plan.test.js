@@ -190,3 +190,13 @@ describe('ticket choices',()=>{
     expect(ticketOptions('ASPL-175450',tickets).map(o=>o.value)).toEqual(['ASPL-174682','ASPL-175450']);
   });
 });
+
+import {OWN_WORK, ownWorkDefaults} from './plan';
+describe('ownWorkDefaults', () => {
+  it('uses the person\'s client and module and keeps the rest', () => {
+    expect(ownWorkDefaults()).toEqual(OWN_WORK);
+    expect(ownWorkDefaults({client: 'Akhil HR', module: 'Recruitment'})).toEqual(
+      {...OWN_WORK, client: 'Akhil HR', module: 'Recruitment'});
+    expect(ownWorkDefaults({client: '', module: null}).client).toBe('Augastam (New Product)');
+  });
+});

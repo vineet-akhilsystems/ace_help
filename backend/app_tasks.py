@@ -11,7 +11,7 @@ try:
 except ImportError:
     class PlaywrightError(Exception):
         pass
-from backend.app_models import StrictModel
+from backend.app_models import StrictModel, ts_client, ts_module
 from backend.app_rules import is_working_day
 from backend.app_session import PortalError
 from backend.app_timesheet import normalize, set_widget, settle
@@ -196,7 +196,7 @@ def employee_remark(contribution='', module='', work_date=None, status='Open'):
     """Employee Remarks: what I did, in plain words (agent-written, else a simple default line), then status."""
     contribution = remark_text(contribution)
     if not contribution:
-        product = f' for the {normalize(module)} product' if module and normalize(module) else ''
+        product = f' for {normalize(module)}' if module and normalize(module) else ''
         when = ''
         if work_date:
             day = datetime.strptime(work_date, '%Y-%m-%d')
@@ -309,8 +309,12 @@ async def make_task_drafts(transcript, defaults, today, on_progress=None, agent=
 # ---------- tickets for timesheet rows ----------
 
 # The user's standing choices for tickets that back their own timesheet work.
-TIMESHEET_DEFAULTS = {'taskType': 'New Requirement', 'priority': 'Medium', 'client': 'Augastam (New Product)',
-                      'module': 'Augastam ai', 'frdNature': 'Medium', 'status': 'Open'}
+def timesheet_defaults():
+    """Client and module are the person's own (Settings); the rest are the same for everyone."""
+    return {'taskType': 'New Requirement', 'priority': 'Medium', 'client': ts_client(), 'module': ts_module(),
+            'frdNature': 'Medium', 'status': 'Open'}
+
+
 STOPWORDS = set('''i me my we our the a an and or but so to of in on at for with from by as is was were be been
 this that these those it its also then than into onto over after before while which who whom what when where
 did done had has have made worked working work fixed fixing added adding updated updating today some more
@@ -331,13 +335,14 @@ def keywords(description, count=3):
 def ticket_drafts_for_timesheet(days, form, today):
     """One ACE New Task draft per untagged timesheet row, linked back to that row."""
     texts = option_texts(form)
+    defaults = timesheet_defaults()
     # ACE rejects a Target Date before now ("Target date can not be less than current date").
     due = datetime.combine(next_working_day(today), datetime.min.time()).replace(hour=18).strftime('%Y-%m-%dT%H:%M')
     drafts = []
     for day in days:
         for row in day.tasks:
             warnings, values = [], {}
-            for field, wanted in TIMESHEET_DEFAULTS.items():
+            for field, wanted in defaults.items():
                 values[field] = snap(wanted, texts[field])
                 if not values[field]:
                     warnings.append(f'"{wanted}" is not an ACE {field} option any more; pick it below.')

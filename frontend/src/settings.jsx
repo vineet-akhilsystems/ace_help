@@ -35,6 +35,15 @@ export function Settings({modeSwitch, onSaved}) {
     } catch (e) { setError(e.message); }
   }
 
+  // Reads ACE's client and module lists (the same refresh Create tasks uses), keeping the edits on this page.
+  async function loadLists() {
+    setBusy('Reading lists from ACE…'); setError('');
+    try {
+      await api('/task-options/refresh', {});
+      setSettings(await api('/settings'));
+    } catch (e) { setError(e.message); } finally { setBusy(''); }
+  }
+
   async function save() {
     setBusy('Saving…'); setError(''); setMessage('');
     try {
@@ -112,6 +121,24 @@ export function Settings({modeSwitch, onSaved}) {
           <input type="radio" name="shift" checked={form.shift === value} onChange={() => set({shift: value})}/>{label}
         </label>)}
         <small>Your timesheet starts 15 minutes before your shift: 08:45 or 09:45.</small>
+        <p className="dash-muted"><b>Your timesheet rows in ACE</b></p>
+        <div className="settings-grid">
+          <label>Name of Client<input list="settings-clients" value={form.tsClient}
+            onChange={e => set({tsClient: e.target.value})}/></label>
+          <label>Module<input list="settings-modules" value={form.tsModule}
+            onChange={e => set({tsModule: e.target.value})}/></label>
+          <label>Task Name<select value={form.tsTaskName} onChange={e => set({tsTaskName: e.target.value})}>
+            {(settings.taskNames || [form.tsTaskName]).map(n => <option key={n} value={n}>{n}</option>)}
+          </select></label>
+        </div>
+        <datalist id="settings-clients">{[...new Set(settings.clients || [])].map(c => <option key={c} value={c.trim()}/>)}</datalist>
+        <datalist id="settings-modules">{[...new Set(settings.modules || [])].map(m => <option key={m} value={m.trim()}/>)}</datalist>
+        <small>Every row starts with these; you can change the Task Name of a row before filling.</small>
+        {!settings.clients?.length && <div className="pick-tools">
+          <button disabled={!!busy || !settings.configured} onClick={loadLists}>Load lists from ACE</button>
+          <small>{settings.configured ? 'Reads the client and module names from ACE once, so you can pick yours.'
+            : 'Save your ACE login first, then load the client and module lists.'}</small>
+        </div>}
         <label className="check settings-source">
           <input type="checkbox" checked={!!form.autoSave} onChange={e => set({autoSave: e.target.checked})}/>
           <span><b>Save timesheets in ACE automatically</b><br/><small>After Fill has checked every row, the app clicks Save in ACE and checks the saved rows. Off: you click Save in ACE yourself.</small></span>

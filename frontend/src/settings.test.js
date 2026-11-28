@@ -47,3 +47,17 @@ describe('autoSave', () => {
     expect(settingsPayload(formFrom({username: 'asha'})).autoSave).toBe(false);
   });
 });
+
+describe('ACE timesheet fields', () => {
+  it('default to the developer values and are sent trimmed', () => {
+    const form = formFrom({username: 'asha'});
+    expect([form.tsClient, form.tsModule, form.tsTaskName]).toEqual(['Augastam (New Product)', 'Augastam ai', 'New Requirement']);
+    const own = formFrom({username: 'asha', tsClient: 'Akhil HR', tsModule: 'Recruitment', tsTaskName: 'Conduct Interview'});
+    expect(settingsPayload({...own, tsClient: ' Akhil HR '})).toMatchObject(
+      {tsClient: 'Akhil HR', tsModule: 'Recruitment', tsTaskName: 'Conduct Interview'});
+  });
+  it('need a client and a module', () => {
+    const form = {username: 'asha', password: '', name: 'Asha Rao', folders: ['C:\Docs'], tsClient: ' ', tsModule: ''};
+    expect(settingsProblems(form, true)).toEqual(['Choose your ACE client.', 'Choose your ACE module.']);
+  });
+});

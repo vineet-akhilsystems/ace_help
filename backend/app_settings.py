@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from backend.app_models import StrictModel
+from backend.app_models import TASK_NAMES, StrictModel, ts_client, ts_module, ts_task_name
 from backend.config import RUNTIME, save_setting, setting, timesheet_autosave
 from backend.services import agent_runner, work_context
 from backend.services.safe_fs import scan_roots
@@ -45,6 +45,40 @@ class SettingsUpdate(StrictModel):
     speechKey: str = Field(default='', max_length=200)  # empty keeps the saved one
     autoSave: bool = False
     shift: Literal['9', '10'] | None = None  # omitted by an old page: the saved shift stays
+    # Each person's own ACE timesheet fields; omitted: the saved ones stay.
+    tsClient: str | None = Field(default=None, min_length=1, max_length=200)
+    tsModule: str | None = Field(default=None, min_length=1, max_length=200)
+    tsTaskName: str | None = None
+
+
+def ace_lists() -> dict:
+    """ACE's client and module names from the cached task form ({} until it has been read from ACE)."""
+    from backend.app_tasks import load_form, option_texts
+    try:
+        texts = option_texts(load_form())
+    except Exception:  # not loaded yet, or an old cache: any name is accepted then
+        return {}
+    return {'client': texts['client'], 'module': texts['module']}
+
+
+def ace_option(value: str, choices: list[str]) -> str | None:
+    """ACE's own spelling of value (case and spacing ignored), or None when it is not in the list.
+
+    Kept as ACE writes it (only the ends trimmed), because the fill picks the option by its exact text."""
+    key = lambda text: ' '.join(text.split()).casefold()
+    return next((c.strip() for c in choices if key(c) == key(value)), None)
+
+
+def unknown_ace_field(plans) -> str | None:
+    """Before a fill: a row whose client or module is not in ACE's cached lists (None when all are, or no lists)."""
+    lists = ace_lists()
+    for plan in plans:
+        for task in plan.tasks:
+            for kind in ('client', 'module'):
+                value = getattr(task, kind)
+                if lists.get(kind) and not ace_option(value, lists[kind]):
+                    return f"'{value}' is not an ACE {kind}. Choose it again in Settings."
+    return None
 
 
 def drives() -> list[str]:
@@ -62,6 +96,7 @@ def suggested_folders() -> list[str]:
 def read_settings() -> dict:
     username = setting('ACE_USERNAME', legacy='USERNAME')
     name = setting('ACE_ASSIGNEE')  # no default here: a new user must type their own name
+    lists = ace_lists()
     return {
         'username': username,
         'passwordSaved': bool(setting('ACE_PASSWORD', legacy='PASSWORD')),
@@ -75,6 +110,12 @@ def read_settings() -> dict:
         'agents': agent_runner.available_agents(),
         'autoSave': timesheet_autosave(),
         'shift': '9' if setting('ACE_SHIFT', '10').strip() == '9' else '10',
+        'tsClient': ts_client(),
+        'tsModule': ts_module(),
+        'tsTaskName': ts_task_name(),
+        'taskNames': list(TASK_NAMES),
+        'clients': lists.get('client', []),
+        'modules': lists.get('module', []),
         'speechKeySaved': bool(setting('SARVAM_API_KEY')),
         'configured': bool(username and setting('ACE_PASSWORD', legacy='PASSWORD') and name),
     }
@@ -98,6 +139,17 @@ def save_settings(update: SettingsUpdate, save=save_setting) -> dict:
         raise ValueError(f'Unknown AI helper: {update.agent}.')
     if not update.password and not setting('ACE_PASSWORD', legacy='PASSWORD'):
         raise ValueError('Enter your ACE password.')
+    if update.tsTaskName is not None and update.tsTaskName not in TASK_NAMES:
+        raise ValueError(f'Unknown task name: {update.tsTaskName}.')
+    ace_fields = {}
+    lists = ace_lists() if update.tsClient or update.tsModule else {}
+    for env_name, value, kind in (('ACE_TS_CLIENT', update.tsClient, 'client'),
+                                  ('ACE_TS_MODULE', update.tsModule, 'module')):
+        if value is None:
+            continue
+        ace_fields[env_name] = ace_option(value, lists[kind]) if lists.get(kind) else value
+        if not ace_fields[env_name]:
+            raise ValueError(f'"{value}" is not an ACE {kind}. Pick one from the list.')
 
     login_changed = (update.username != setting('ACE_USERNAME', legacy='USERNAME')
                      or (update.password and update.password != setting('ACE_PASSWORD', legacy='PASSWORD')))
@@ -114,6 +166,10 @@ def save_settings(update: SettingsUpdate, save=save_setting) -> dict:
         save('AGENT_DEFAULT', update.agent)
     if update.shift is not None:
         save('ACE_SHIFT', update.shift)
+    for env_name, value in ace_fields.items():
+        save(env_name, value)
+    if update.tsTaskName is not None:
+        save('ACE_TS_TASKNAME', update.tsTaskName)
     save('ACE_TIMESHEET_AUTOSAVE', '1'if update.autoSave else '0')
     if update.speechKey:
         save('SARVAM_API_KEY', update.speechKey)

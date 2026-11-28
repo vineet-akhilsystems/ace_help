@@ -135,3 +135,27 @@ def test_ticket_validation_and_spoken_digits():
     assert explicit_ticket('one six nine nine nine nine', tickets) == 'ASPL-169999'
     assert explicit_ticket('ASPL-999999', tickets) is None
     assert explicit_ticket('169999 and 169209', tickets) is None
+
+
+def test_task_fields_default_to_the_persons_settings(monkeypatch):
+    task = Task(description='Updated documentation.', start='09:45', end='19:00')
+    assert (task.client, task.module, task.taskName) == ('Augastam (New Product)', 'Augastam ai', 'New Requirement')
+    monkeypatch.setenv('ACE_TS_CLIENT', 'Akhil HR')
+    monkeypatch.setenv('ACE_TS_MODULE', 'Recruitment')
+    monkeypatch.setenv('ACE_TS_TASKNAME', 'Conduct Interview')
+    task = Task(description='Interviewed two candidates.', start='09:45', end='19:00')
+    assert (task.client, task.module, task.taskName) == ('Akhil HR', 'Recruitment', 'Conduct Interview')
+
+
+def test_a_bad_saved_task_name_falls_back_to_new_requirement(monkeypatch):
+    monkeypatch.setenv('ACE_TS_TASKNAME', 'Cooking')
+    assert Task(description='Updated documentation.', start='09:45', end='19:00').taskName == 'New Requirement'
+
+
+def test_task_name_must_be_an_ace_timesheet_task_name():
+    assert Task(description='Interviewed.', start='09:45', end='19:00', taskName='Conduct Interview').taskName \
+        == 'Conduct Interview'
+    with pytest.raises(ValidationError):
+        Task(description='Interviewed.', start='09:45', end='19:00', taskName='Cooking')
+    with pytest.raises(ValidationError):
+        Task(description='Interviewed.', start='09:45', end='19:00', client='')

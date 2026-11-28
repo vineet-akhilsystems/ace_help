@@ -146,6 +146,13 @@ export function applyTicketLinks(plans, links) {
   return {plans:next, applied};
 }
 
+// Defaults for tickets that back your own work (Ticket ideas, timesheet rows).
+export const OWN_WORK = {taskType:'New Requirement', priority:'Medium', client:'Augastam (New Product)', module:'Augastam ai', status:'Open'};
+// The same with the person's own client and module from Settings (GET /task-options -> ownWork).
+export function ownWorkDefaults(own = {}) {
+  return {...OWN_WORK, ...(own.client ? {client: own.client} : {}), ...(own.module ? {module: own.module} : {})};
+}
+
 export const TASK_REQUIRED = {taskType:'Task Type', priority:'Priority', client:'Client Name', module:'Module', status:'Task Status'};
 export const TASK_MAX = 30;
 const optionKey = s => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();

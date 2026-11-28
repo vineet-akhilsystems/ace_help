@@ -6,7 +6,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from threading import Lock
 from pydantic import Field
-from backend.app_models import DayPlan, StrictModel
+from backend.app_models import DayPlan, StrictModel, TaskName
 from backend.config import RUNTIME
 from backend.services.planner import PlannedItem, TICKET_MENTION, build_day_plan, humanize
 from backend.services.work_context import THIS_APP
@@ -19,6 +19,7 @@ class AgentTask(StrictModel):
     ticket: str | None = Field(default=None, pattern=r'^ASPL-\d{5,8}$')
     evidence: str = Field(min_length=1, max_length=600)
     durationMinutes: int | None = Field(default=None, ge=1, le=585)
+    taskName: TaskName | None = None  # ACE timesheet Task Name; missing: the person's default
 
 
 class AgentDraft(StrictModel):
@@ -50,7 +51,7 @@ def accept_draft(draft: AgentDraft, user_tickets, context: dict) -> tuple[DayPla
             warnings.append(f'{ticket} is not one of your tickets, so it was removed.')
             ticket = None
         items.append(PlannedItem(description=text, ticket=ticket, evidence=task.evidence,
-                                 durationMinutes=task.durationMinutes,
+                                 durationMinutes=task.durationMinutes, taskName=task.taskName,
                                  reason='Matched by your agent. Please review.' if ticket else None))
     if errors:
         return None, errors

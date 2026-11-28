@@ -78,7 +78,7 @@ def test_planned_drafts_snap_and_default(monkeypatch):
     assert task['targetDate'] == '2026-10-03T18:00'  # Friday -> Saturday (working day)
     assert task['effortDays'] == 1 and len(task['warnings']) == 2
     assert task['clientRemarks'] == 'No remarks from the client; we found this issue and raised it from our side.'
-    assert task['employeeRemarks'] == ('I worked on this for the EMR product; the details are in the description. '
+    assert task['employeeRemarks'] == ('I worked on this for EMR; the details are in the description. '
                                        'Status: in progress from my side.')
 
 
@@ -126,7 +126,7 @@ def test_timesheet_rows_become_linked_ticket_drafts():
     assert task['description'].startswith('I fixed the vitals') and task['keyword'] == 'vitals, template'
     assert task['effortDays'] == 0.25
     assert task['clientRemarks'] == 'No remarks from the client; this is a new requirement raised from our side.'
-    assert task['employeeRemarks'] == ('I worked on this for the Augastam ai product on Tue, 27 Oct 2026; the details '
+    assert task['employeeRemarks'] == ('I worked on this for Augastam ai on Tue, 27 Oct 2026; the details '
                                        'are in the description. Status: in progress from my side.')
     assert task['targetDate'] == '2026-10-29T18:00' and task['workDate'] == '2026-10-27' and task['warnings'] == []
     TaskDraft(**{k: v for k, v in task.items() if k not in ('link', 'workDate')})
@@ -466,3 +466,25 @@ def test_a_found_number_goes_only_to_that_persons_entries(monkeypatch, tmp_path)
     saved = app_tasks.TaskCreator(None).saved
     assert {fp: (r['status'], r['ticket']) for fp, r in saved.items()} == {
         'mine': ('saved', 'ASPL-175490'), 'other': ('unconfirmed', None), 'old': ('saved', 'ASPL-175490')}
+
+
+def test_timesheet_ticket_drafts_use_the_persons_client_and_module(monkeypatch):
+    from datetime import date
+    monkeypatch.setenv('ACE_TS_CLIENT', 'Akhil HR')
+    monkeypatch.setenv('ACE_TS_MODULE', 'Recruitment')
+    form = {'options': {**ACE_FORM['options'], 'client_name': [{'text': 'Akhil HR'}],
+                        'module': [{'text': 'Recruitment'}]}}
+    days = [app_tasks.TimesheetDay(date=date(2026, 10, 27), tasks=[app_tasks.TimesheetRow(
+        index=0, description='I interviewed two candidates for the nurse openings and shared my notes.', minutes=120)])]
+    [task] = app_tasks.ticket_drafts_for_timesheet(days, form, date(2026, 10, 28))
+    assert (task['client'], task['module'], task['warnings']) == ('Akhil HR', 'Recruitment', [])
+
+
+def test_task_options_give_own_work_defaults(monkeypatch):
+    import backend.main as main
+    monkeypatch.setattr(main, 'load_form', lambda: FORM)
+    monkeypatch.setenv('ACE_TS_CLIENT', 'Aster RV Hospital')
+    monkeypatch.setenv('ACE_TS_MODULE', 'EMR')
+    with TestClient(app) as client:
+        body = client.get('/task-options', headers=HEADERS).json()
+    assert body['ownWork'] == {'client': 'Aster RV Hospital', 'module': 'EMR'}

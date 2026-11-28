@@ -217,3 +217,27 @@ def test_status_endpoints(monkeypatch, tmp_path):
         marked = client.post('/status/leave', json={'day': '2026-09-01', 'leave': True}, headers=HEADERS).json()
         assert marked['days'][0]['status'] == 'leave' and marked['counts']['leave'] == 1
         assert client.post('/status/leave', json={'day': '2026-09-06', 'leave': True}, headers=HEADERS).status_code == 422
+
+
+def test_fill_refuses_a_client_or_module_ace_does_not_have(monkeypatch):
+    from backend import app_settings
+    from backend.main import portal
+    fill = AsyncMock(return_value={'days': [], 'notStarted': [], 'saved': False})
+    monkeypatch.setattr(portal, 'fill', fill)
+    monkeypatch.setattr(app_settings, 'ace_lists', lambda: {'client': ['Augastam (New Product) ', 'Cloud LIS '],
+                                                            'module': ['Augastam ai']})
+    good = plan().model_dump(mode='json')
+    with TestClient(app) as client:
+        for field, value, kind in (('client', 'Nobody Ltd', 'client'), ('module', 'Payroll', 'module')):
+            bad = plan().model_dump(mode='json')
+            bad['tasks'][0][field] = value
+            response = client.post('/fill', json=[bad], headers=HEADERS)
+            assert response.status_code == 422
+            assert response.json()['detail'] == f"'{value}' is not an ACE {kind}. Choose it again in Settings."
+        fill.assert_not_awaited()
+        padded = plan().model_dump(mode='json')
+        padded['tasks'][0]['client'] = 'Cloud  LIS'
+        assert client.post('/fill', json=[good, {**padded, 'date': '2026-09-24'}], headers=HEADERS).status_code == 200
+        monkeypatch.setattr(app_settings, 'ace_lists', lambda: {})
+        bad['tasks'][0]['module'] = 'Payroll'
+        assert client.post('/fill', json=[bad], headers=HEADERS).status_code == 200

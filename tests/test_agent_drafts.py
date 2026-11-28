@@ -126,3 +126,18 @@ def test_work_on_this_assistant_is_rejected():
     plan, errors = ad.accept_draft(draft({'description': text, 'ticket': None, 'evidence': 'session'}), MINE, context())
     assert plan is None and errors == ['Task 1: work on the ACE timesheet assistant (ACE portal automation) is never '
                                        'task work; remove it from this task, or drop the task.']
+
+
+def test_draft_task_name_is_used_or_defaults():
+    plan, errors = ad.accept_draft(draft({'description': LONG, 'ticket': None, 'evidence': 'a',
+                                          'taskName': 'Meeting'},
+                                         {'description': LONG, 'ticket': None, 'evidence': 'b'}), MINE, context())
+    assert errors == [] and [t.taskName for t in plan.tasks] == ['Meeting', 'New Requirement']
+
+
+def test_draft_task_name_must_be_an_ace_task_name():
+    import pytest
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        draft({'description': LONG, 'ticket': None, 'evidence': 'a', 'taskName': 'Cooking'})
+    assert 'Conduct Interview' in str(ad.AgentDraft.model_json_schema())

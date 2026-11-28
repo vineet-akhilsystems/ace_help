@@ -41,6 +41,8 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
   const [agentRunning, setAgentRunning] = useState(false);
   const [draftNotice, setDraftNotice] = useState(null);
   const [linkNotice, setLinkNotice] = useState('');
+  // Your own ACE timesheet fields from Settings (the developer values until they load).
+  const [aceFields, setAceFields] = useState({module:'Augastam ai', taskName:'New Requirement', taskNames:[]});
   const recorder = useRef(null), recordingTimer = useRef(null), streams = useRef(null), streamFeedRef = useRef(null);
   const pendingDraft = useRef(null);
   useEffect(() => {
@@ -54,6 +56,12 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
   // Settings were saved (e.g. auto-save switched on or off): read /health again so the Fill button matches.
   useEffect(() => {
     if (settingsAt) api('/health').then(setHealth).catch(e => setError(e.message));
+  }, [settingsAt]);
+  useEffect(() => {
+    // An older backend sends none of these: keep the current values.
+    api('/settings').then(s => setAceFields(f => ({module:s.tsModule || f.module, taskName:s.tsTaskName || f.taskName,
+      taskNames:s.taskNames || f.taskNames})))
+      .catch(() => {});
   }, [settingsAt]);
   useEffect(() => {
     loadTickets();
@@ -323,7 +331,7 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
           {range && !perDayMode && <p className="hint">These notes will be repeated on each working day. Review every date before filling.</p>}
 
           <div className="plan-action">
-            <span>Tasks are <b>New Requirement</b> · Augastam ai</span>
+            <span>Tasks are <b>{aceFields.taskName}</b> · {aceFields.module}</span>
             <div className="plan-buttons">
               <button className="ghost" disabled={locked || ticketLoading} onClick={loadTickets} title="Refresh your assigned tickets from ACE">
                 {ticketLoading?'Loading tickets from ACE…':tickets.length?`Tickets loaded (${tickets.length}) · Refresh`:'Retry loading tickets'}
@@ -467,8 +475,12 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
                       <div className="task-body">
                         <div className="task-header-row">
                           <div className="task-meta">
-                            <span>NEW REQUIREMENT</span>
-                            <span>Augastam ai</span>
+                            <select aria-label={`Task name ${di+1}.${ti+1}`} value={t.taskName} disabled={!!busy||fillAttempted}
+                              onChange={e=>updateTask(di,ti,{taskName:e.target.value})}>
+                              {(aceFields.taskNames.includes(t.taskName) ? aceFields.taskNames : [t.taskName, ...aceFields.taskNames])
+                                .map(n=><option key={n} value={n}>{n}</option>)}
+                            </select>
+                            <span>{t.module}</span>
                           </div>
                           <div className="task-inline-times">
                             <label>From <input aria-label={`Start ${di+1}.${ti+1}`} type="time" value={t.start} disabled={!!busy||fillAttempted} onChange={e=>updateTask(di,ti,{start:e.target.value})}/></label>
@@ -613,7 +625,7 @@ function Root() {
     <div hidden={mode!=='dashboard'}><Dashboard modeSwitch={modeSwitch} onFillDay={fillDay}/></div>
     <div hidden={mode!=='timesheet'}><App modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='ideas'}><TicketIdeas modeSwitch={modeSwitch} onDraft={draftIdeas}/></div>
-    <div hidden={mode!=='tasks'}><TaskApp modeSwitch={modeSwitch} ideaNotes={ideaNotes} ticketJob={ticketJob} onLinked={ticketsLinked}/></div>
+    <div hidden={mode!=='tasks'}><TaskApp modeSwitch={modeSwitch} ideaNotes={ideaNotes} ticketJob={ticketJob} onLinked={ticketsLinked} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='assign'}><TicketAssign modeSwitch={modeSwitch}/></div>
     <div hidden={mode!=='settings'}><Settings modeSwitch={modeSwitch} onSaved={() => setSettingsAt(Date.now())}/></div>
   </>;

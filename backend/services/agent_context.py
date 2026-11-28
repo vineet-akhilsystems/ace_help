@@ -5,6 +5,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from pathlib import Path
+from backend.app_models import TASK_NAMES, ts_task_name
 from backend.app_rules import is_working_day, workplace
 from backend.app_status import CACHE, leave_days, read_json
 from backend.config import setting
@@ -155,7 +156,8 @@ def day_context(day: date, user_notes: str | None, fallback_tickets) -> dict:
         **{key: _collected(future) for key, future in extra.items()},
         'candidateTickets': [ticket_brief(t) for t in rank_for_day(tickets, day)],
         'ticketWarning': ticket_warning,
-        'rules': {'descriptionMaxChars': 480, 'descriptionMinChars': 40, 'voice': VOICE, 'forbidden': FORBIDDEN},
+        'rules': {'descriptionMaxChars': 480, 'descriptionMinChars': 40, 'voice': VOICE, 'forbidden': FORBIDDEN,
+                  'taskNames': list(TASK_NAMES), 'defaultTaskName': ts_task_name()},
     })
 
 

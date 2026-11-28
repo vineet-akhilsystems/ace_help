@@ -60,8 +60,10 @@ delete files, and never try to open ACE.
 6. For each task, set `evidence` to a short note of what it is based on, for the user only, for example
    "Daily note item 2; 3 commits on discharge summary vitals".
 7. Call `submit_draft` with the date, the tasks (`description`, `ticket`, `evidence`, `durationMinutes`) and a
-   one-sentence `summary` of the day. If it returns `ok: false`, fix exactly what `errors` says. Allow at most
-   two corrected submissions; if still rejected, stop and report the errors. Never restart investigation.
+   one-sentence `summary` of the day. Add `taskName` (one of `rules.taskNames`) only when a task clearly is
+   another kind of work (e.g. `Meeting`, `Conduct Interview`); otherwise leave it out for
+   `rules.defaultTaskName`. If it returns `ok: false`, fix exactly what `errors` says. Allow at most two
+   corrected submissions; if still rejected, stop and report the errors. Never restart investigation.
 8. Finish with two lines: how many tasks you drafted and which tickets you attached. Tell the user to review it
    in the ACE assistant.
 

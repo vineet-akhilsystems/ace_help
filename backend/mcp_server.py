@@ -112,8 +112,8 @@ def get_ticket(aspl: str) -> dict:
 @mcp.tool()
 def submit_draft(date: str, tasks: list[dict], summary: str = '') -> dict:
     """Submit the day's draft. Each task: description (40-480 chars), ticket (ASPL-number or null), evidence (short
-    note of what it is based on), durationMinutes (number or null). Returns ok and the plan, or ok false with
-    errors to fix and resubmit."""
+    note of what it is based on), durationMinutes (number or null), taskName (optional, one of rules.taskNames).
+    Returns ok and the plan, or ok false with errors to fix and resubmit."""
     def run():
         _event('Submitting the draft')
         response = _request('POST', '/agent/submit', json={'date': date, 'tasks': tasks, 'summary': summary})

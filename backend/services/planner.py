@@ -19,6 +19,7 @@ class PlannedItem(StrictModel):
     reason: str | None = None
     evidence: str | None = None
     durationMinutes: int | None = None
+    taskName: str | None = None  # missing: the person's default Task Name from Settings
 
 
 # Boastful words the agents add even when told not to; the user wants entries to read like a plain "I did ...".
@@ -76,7 +77,8 @@ def build_day_plan(day, items, warnings, activity_summary=None):
         clean_desc = humanize(TICKET_MENTION.sub('', item.description))
         full_desc = (f'[{item.ticket}] ' + clean_desc if item.ticket else clean_desc)[:500]
         tasks.append(Task(description=full_desc, start=start, end=end,
-                          ticket=item.ticket, matchReason=item.reason, evidence=item.evidence))
+                          ticket=item.ticket, matchReason=item.reason, evidence=item.evidence,
+                          **({'taskName': item.taskName} if item.taskName else {})))
     return DayPlan(date=day, workplace=workplace(day),
                    totalHours=clock(minutes(times[-1][1]) - minutes(times[0][0])),
                    tasks=tasks, warnings=warnings, activitySummary=activity_summary)

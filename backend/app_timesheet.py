@@ -77,6 +77,16 @@ async def set_widget(page, suffix, value, kind='combo'):
         let item = null;
         if (kind === 'combo') {
             item = widget.findItemByText(value);
+            if (!item) {
+                // Some ACE option texts carry stray spaces ('Cloud LIS '); match them with spaces collapsed.
+                const clean = text => String(text || '').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
+                const items = widget.get_items(), found = [];
+                for (let i = 0; i < items.get_count(); i++) {
+                    if (clean(items.getItem(i).get_text()) === clean(value)) found.push(items.getItem(i));
+                }
+                if (found.length > 1) throw new Error('ACE option is ambiguous: ' + value);
+                item = found[0];
+            }
             if (!item) throw new Error('ACE option unavailable: ' + value);
         }
         // Telerik widgets fire a synchronous ASP.NET postback whose internals read
@@ -101,7 +111,7 @@ async def set_widget(page, suffix, value, kind='combo'):
         const pad = n => String(n).padStart(2,'0');
         return kind === 'date' ? `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}` : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }''', [PREFIX + suffix, kind])
-    if actual != value:
+    if actual is None or normalize(actual) != normalize(value):
         raise PortalError(f'ACE did not retain {suffix}. Review the open portal tab.')
 
 

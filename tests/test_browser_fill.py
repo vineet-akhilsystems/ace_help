@@ -18,10 +18,16 @@ HTML = '''<!doctype html><html><body>
 <script>
 const selected = {}, dates = {};
 const prefix = 'ctl00_ContentPlaceHolder1_';
+// Like ACE, some option texts carry stray spaces ('Cloud LIS '); findItemByText matches exactly.
+const ITEMS = ['Augastam (New Product)', 'New Requirement', 'Augastam ai', 'Office', 'Home', 'Cloud LIS ',
+  'Akhil HR', 'Conduct Interview', 'Recruitment', ' Dup', 'Dup '];
 window.$find = id => ({
   findItemByText(text) {
-    return ['Augastam (New Product)', 'New Requirement', 'Augastam ai', 'Office', 'Home'].includes(text)
-      ? {select(){selected[id]=text;}} : null;
+    return ITEMS.includes(text) ? {select(){selected[id]=text;}} : null;
+  },
+  get_items() {
+    return {get_count(){return ITEMS.length;},
+            getItem(i){return {get_text(){return ITEMS[i];}, select(){selected[id]=ITEMS[i];}};}};
   },
   get_selectedItem(){return selected[id] ? {get_text(){return selected[id];}} : null;},
   set_selectedDate(date){dates[id]=date;},
@@ -642,3 +648,59 @@ async def run_background_reuse():
 
 def test_status_polling_stays_out_of_the_visible_window():
     asyncio.run(run_background_reuse())
+
+
+def own_fields_plan(**fields):
+    return DayPlan(date=date(2026, 9, 23), workplace='Office', totalHours='09:15',
+                   tasks=[Task(description='First task.', start='09:45', end='14:30', **fields),
+                          Task(description='Second task.', start='14:30', end='19:00', **fields)])
+
+
+async def run_own_fields(tmp_path, monkeypatch, plan):
+    import backend.app_timesheet as module
+    monkeypatch.setattr(module, 'RUNTIME', tmp_path)
+    async with async_playwright() as driver:
+        browser = await driver.chromium.launch()
+        page = await browser.new_page()
+        await page.set_content(HTML)
+        result = (await Timesheets(FakeSession(page)).fill([plan]))['days'][0]
+        selected = await page.evaluate("() => selected")
+        await browser.close()
+    return result, selected
+
+
+def test_persons_own_client_task_name_and_module_are_filled(tmp_path, monkeypatch):
+    plan = own_fields_plan(client='Akhil HR', taskName='Conduct Interview', module='Recruitment')
+    result, selected = asyncio.run(run_own_fields(tmp_path, monkeypatch, plan))
+    assert result['status'] == 'filled', result
+    prefix = 'ctl00_ContentPlaceHolder1_'
+    assert (selected[prefix + 'ddlClientName'], selected[prefix + 'ddlTaskName'], selected[prefix + 'ddlModule']) == (
+        'Akhil HR', 'Conduct Interview', 'Recruitment')
+    assert [(r['client'], r['taskName'], r['module']) for r in result['gridRows']] == [
+        ('Akhil HR', 'Conduct Interview', 'Recruitment')] * 2
+
+
+def test_option_with_stray_spaces_in_ace_is_still_picked(tmp_path, monkeypatch):
+    result, selected = asyncio.run(run_own_fields(tmp_path, monkeypatch, own_fields_plan(client='Cloud LIS')))
+    assert result['status'] == 'filled', result
+    assert selected['ctl00_ContentPlaceHolder1_ddlClientName'] == 'Cloud LIS '
+
+
+async def run_set_widget(value):
+    from backend.app_timesheet import set_widget
+    async with async_playwright() as driver:
+        browser = await driver.chromium.launch()
+        page = await browser.new_page()
+        await page.set_content(HTML)
+        try:
+            await set_widget(page, 'ddlClientName', value)
+        finally:
+            await browser.close()
+
+
+def test_unknown_or_ambiguous_option_is_refused():
+    import pytest
+    with pytest.raises(Exception, match='ACE option unavailable: Nobody'):
+        asyncio.run(run_set_widget('Nobody'))
+    with pytest.raises(Exception, match='ambiguous'):
+        asyncio.run(run_set_widget('Dup'))

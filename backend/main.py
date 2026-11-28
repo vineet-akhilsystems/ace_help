@@ -33,7 +33,7 @@ from backend.services.excel_online import ExcelOnline
 from backend import app_settings
 from backend.config import ROOT, RUNTIME, save_setting, setting, timesheet_autosave
 from backend.app_rules import clock as clock_text, is_working_day, shift_window, today_ist, working_dates
-from backend.app_models import DayPlan
+from backend.app_models import DayPlan, ts_client, ts_module
 from backend.services.ticket_ideas import find_ticket_ideas
 from backend.services.providers import ProviderError, transcribe
 from backend.services import agent_drafts, agent_runner
@@ -251,12 +251,15 @@ async def fill(plans: DayPlan | list[DayPlan], save: bool = False):
     """Fills each day in ACE. Clicks Save only when the click asked for it (?save=1) and the setting is on."""
     items = plans if isinstance(plans, list) else [plans]
     await validate(items)
+    problem = app_settings.unknown_ace_field(items)
+    if problem:
+        raise HTTPException(422, problem)
     return await portal.fill(items, save=save and timesheet_autosave())
 
 
 def task_options(form):
     return {'options': option_texts(form), 'employees': form.get('employees', []), 'assignee': creator.assignee,
-            'loadedAt': form.get('loadedAt')}
+            'loadedAt': form.get('loadedAt'), 'ownWork': {'client': ts_client(), 'module': ts_module()}}
 
 
 @app.get('/task-options')

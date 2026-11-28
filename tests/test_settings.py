@@ -30,6 +30,8 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(app_settings.work_context, 'enabled', lambda s: s == 'email')
     monkeypatch.setattr(app_settings.work_context, 'available', lambda s: s != 'codex')
     monkeypatch.setattr(app_settings.agent_runner, 'available_agents', lambda: [])
+    monkeypatch.setattr(app_settings, 'ace_lists', lambda: {'client': ['Augastam (New Product) ', 'Akhil HR'],
+                                                            'module': ['Augastam ai', 'Recruitment']})
     return values
 
 
@@ -131,3 +133,49 @@ def test_read_settings_reports_autosave(env, monkeypatch):
     assert app_settings.read_settings()['autoSave'] is True
     monkeypatch.setattr(app_settings, 'timesheet_autosave', lambda: False)
     assert app_settings.read_settings()['autoSave'] is False
+
+
+def test_ace_fields_are_saved_only_when_sent(env, tmp_path):
+    saved = {}
+    app_settings.save_settings(update(tmp_path), save=lambda k, v: saved.update({k: v}))
+    assert not {'ACE_TS_CLIENT', 'ACE_TS_MODULE', 'ACE_TS_TASKNAME'} & set(saved)
+    app_settings.save_settings(update(tmp_path, tsClient='akhil  hr', tsModule='Recruitment',
+                                      tsTaskName='Conduct Interview'), save=lambda k, v: saved.update({k: v}))
+    # Saved with ACE's own spelling of the option.
+    assert (saved['ACE_TS_CLIENT'], saved['ACE_TS_MODULE'], saved['ACE_TS_TASKNAME']) == (
+        'Akhil HR', 'Recruitment', 'Conduct Interview')
+
+
+@pytest.mark.parametrize('changes, message', [({'tsTaskName': 'Cooking'}, 'Unknown task name'),
+                                              ({'tsClient': 'Nobody Ltd'}, 'not an ACE client'),
+                                              ({'tsModule': 'Payroll'}, 'not an ACE module')])
+def test_unknown_ace_fields_save_nothing(env, tmp_path, changes, message):
+    saved = {}
+    with pytest.raises(ValueError, match=message):
+        app_settings.save_settings(update(tmp_path, **changes), save=lambda k, v: saved.update({k: v}))
+    assert saved == {}
+
+
+def test_any_client_is_kept_when_ace_lists_are_not_loaded(env, tmp_path, monkeypatch):
+    monkeypatch.setattr(app_settings, 'ace_lists', lambda: {})
+    saved = {}
+    app_settings.save_settings(update(tmp_path, tsClient='Nobody Ltd', tsModule='Payroll'),
+                               save=lambda k, v: saved.update({k: v}))
+    assert (saved['ACE_TS_CLIENT'], saved['ACE_TS_MODULE']) == ('Nobody Ltd', 'Payroll')
+
+
+def test_empty_ace_field_is_refused(tmp_path):
+    with pytest.raises(ValueError):
+        update(tmp_path, tsClient=' ')
+
+
+def test_read_settings_reports_ace_fields_and_choices(env, monkeypatch):
+    body = app_settings.read_settings()
+    assert (body['tsClient'], body['tsModule'], body['tsTaskName']) == (
+        'Augastam (New Product)', 'Augastam ai', 'New Requirement')
+    assert len(body['taskNames']) == 23 and 'Conduct Interview' in body['taskNames']
+    assert body['clients'] == ['Augastam (New Product) ', 'Akhil HR'] and body['modules'][-1] == 'Recruitment'
+    monkeypatch.setenv('ACE_TS_CLIENT', 'Akhil HR')
+    monkeypatch.setenv('ACE_TS_TASKNAME', 'Meeting')
+    body = app_settings.read_settings()
+    assert (body['tsClient'], body['tsTaskName']) == ('Akhil HR', 'Meeting')

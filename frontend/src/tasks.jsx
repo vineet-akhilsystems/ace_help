@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {api} from './api';
-import {autoMarkDone, autoSaveIssues, taskIssues, snapOption, markDone, completionIssues, aceTask, groupIssues, TASK_REQUIRED, syncStatusNote, STATUS_NOTES} from './plan';
+import {autoMarkDone, autoSaveIssues, taskIssues, snapOption, markDone, completionIssues, aceTask, groupIssues, TASK_REQUIRED, syncStatusNote, STATUS_NOTES, ownWorkDefaults} from './plan';
 import {useRecorder} from './recorder';
 import {readStored, writeStored} from './agent';
 
@@ -8,8 +8,6 @@ const DEFAULTS_KEY = 'ace.taskDefaults';
 const FIELDS = [['taskType','Task Type'],['priority','Priority'],['frdNature','FRD Nature'],['status','Task Status']];
 const TEXTS = [['description','Description'],['clientRemarks','Client Remarks'],['employeeRemarks','Employee Remarks']];
 const tidy = s => s.replace(/\s+/g, ' ').trim();
-// Defaults for tickets that back your own work (Ticket ideas, timesheet rows).
-const OWN_WORK = {taskType:'New Requirement', priority:'Medium', client:'Augastam (New Product)', module:'Augastam ai', status:'Open'};
 
 function readDefaults() {
   try {return JSON.parse(localStorage.getItem(DEFAULTS_KEY)) || {};} catch {return {};}
@@ -39,11 +37,13 @@ function Choice({label, value, options, disabled, onChange, required, list}) {
   </label>;
 }
 
-export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
+export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}) {
   const [options, setOptions] = useState(null);
   const [meta, setMeta] = useState({});
   const [notes, setNotes] = useState('');
   const [defaults, setDefaults] = useState(readDefaults);
+  // Defaults for tickets that back your own work: your client and module come from Settings.
+  const [ownWork, setOwnWork] = useState(ownWorkDefaults);
   const [tasks, setTasks] = useState([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -57,7 +57,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
     setBusy(label); setError('');
     try {await fn();} catch(e) {setError(e.message);} finally {setBusy('');}
   }
-  const loadOptions = data => {setOptions(data.options); setMeta({assignee:data.assignee, loadedAt:data.loadedAt});};
+  const loadOptions = data => {setOptions(data.options); setMeta({assignee:data.assignee, loadedAt:data.loadedAt}); setOwnWork(ownWorkDefaults(data.ownWork));};
   useEffect(() => {
     api('/task-options').then(loadOptions).catch(e => setError(e.message));
     api('/agent/agents').then(list => {
@@ -67,6 +67,8 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
     }).catch(() => setAgents([]));
   }, []);
   useEffect(() => {if (agent) writeStored('ace.agent', agent);}, [agent]);
+  // Settings saved: your client and module for own-work tickets may have changed.
+  useEffect(() => {if (settingsAt) api('/task-options').then(loadOptions).catch(() => {});}, [settingsAt]);
   // Unsaved ACE tabs are still waiting for you; a new batch would lose track of them.
   const batchOpen = () => {
     if (!tasks.some(t => t.outcome?.status === 'filled')) return false;
@@ -125,7 +127,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
   const draft = (text = notes, ask = false) => work(`Drafting tasks with ${agents.find(a => a.id === agent)?.label || 'your agent'}…`, async () => {
     if (!agent) throw new Error('No coding agent is set up. Run setup_agents.ps1, then reload.');
     // Empty defaults fall back to the user's standard ticket values; anything set on the left wins.
-    const res = await api('/tasks/plan', {transcript:text, defaults:ask ? OWN_WORK : effective, agent, checkExisting:ask});
+    const res = await api('/tasks/plan', {transcript:text, defaults:ask ? ownWork : effective, agent, checkExisting:ask});
     load(ask ? asked(res.tasks) : res.tasks);
   });
   // save: fill, check and Save & Leave Open each ticket; otherwise fill only and you save in ACE.
@@ -156,7 +158,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
   });
   const setPick = value => setTasks(ts => ts.map(t => finished(t) ? t : {...t, pick:value}));
   const update = (i, change) => setTasks(ts => ts.map((t, j) => j === i ? syncStatusNote(snapAll({...t, ...change})) : t));
-  const effective = {...OWN_WORK, ...Object.fromEntries(Object.entries(defaults).filter(([, v]) => v))};
+  const effective = {...ownWork, ...Object.fromEntries(Object.entries(defaults).filter(([, v]) => v))};
   const blankFields = Object.keys(TASK_REQUIRED).filter(f => effective[f] && tasks.some(t => !finished(t) && !t[f]));
   const fillBlanks = () => setTasks(ts => ts.map(t => finished(t) ? t : snapAll({...t,
     ...Object.fromEntries(blankFields.filter(f => !t[f]).map(f => [f, effective[f]]))})));
