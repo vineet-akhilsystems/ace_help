@@ -612,8 +612,8 @@ def outlook_mail(day: date, read=None) -> list[dict]:
 
 
 def meetings(day: date, read=None) -> list[dict]:
-    """Calendar meetings that day: subject, time, length and organiser. Declined, cancelled, free and all-day
-    entries are skipped."""
+    """Calendar meetings that day, Teams meetings included: subject, time, length, organiser, and 'online' for a
+    Teams meeting. Declined, cancelled, free and all-day entries are skipped."""
     if not enabled('calendar') or (read is None and not outlook_installed()):
         return []
     start = datetime.combine(day, time())
@@ -627,7 +627,8 @@ def meetings(day: date, read=None) -> list[dict]:
             try:
                 rows.append({'start': item.Start, 'end': item.End, 'subject': item.Subject,
                              'organizer': item.Organizer, 'allDay': item.AllDayEvent, 'busy': item.BusyStatus,
-                             'meetingStatus': item.MeetingStatus, 'response': item.ResponseStatus})
+                             'meetingStatus': item.MeetingStatus, 'response': item.ResponseStatus,
+                             'location': item.Location})
             except Exception:
                 continue
         return rows
@@ -640,9 +641,12 @@ def meetings(day: date, read=None) -> list[dict]:
         if (row.get('allDay') or row.get('busy') == FREE or row.get('meetingStatus') in CANCELLED
                 or row.get('response') == DECLINED or begin.date() != day or not row.get('subject')):
             continue
-        found.append({'start': begin.strftime('%H:%M'), 'end': finish.strftime('%H:%M'),
-                      'minutes': max(int((finish - begin).total_seconds() // 60), 0),
-                      'subject': clean(str(row['subject']), 160), 'organizer': clean(str(row.get('organizer') or ''), 60)})
+        meeting = {'start': begin.strftime('%H:%M'), 'end': finish.strftime('%H:%M'),
+                   'minutes': max(int((finish - begin).total_seconds() // 60), 0),
+                   'subject': clean(str(row['subject']), 160), 'organizer': clean(str(row.get('organizer') or ''), 60)}
+        if 'teams' in str(row.get('location') or '').lower():
+            meeting['online'] = 'Microsoft Teams'  # Teams meetings sit in the Outlook calendar too
+        found.append(meeting)
     return sorted(found, key=lambda m: m['start'])[:30]
 
 

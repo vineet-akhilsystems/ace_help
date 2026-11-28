@@ -2,7 +2,7 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-from backend.services.safe_fs import _git, is_excluded, scan_roots
+from backend.services.safe_fs import _git, is_excluded, scan_roots, scan_tops, walk
 
 
 def get_scan_roots() -> list[Path]:
@@ -37,20 +37,15 @@ def scan_git_activity(target_date: str, scan_roots: list[Path] | None = None, on
     _notify(on_progress, "Scanning repositories in Desktop, akhil_system & workspace...", None, "git")
 
     git_repos = []
-    skip_dirs = {'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', '.next'}
 
-    for root_dir in scan_roots:
+    for root_dir in scan_tops([Path(r) for r in scan_roots]):
         if not root_dir.exists() or is_excluded(root_dir):
             continue
-        try:
-            for root, dirs, _ in os.walk(root_dir, topdown=True, followlinks=False):
-                if '.git' in dirs:
-                    git_repos.append(Path(root))
-                    dirs.remove('.git')
-                # This assistant's own repo is never the user's work: don't even read its history.
-                dirs[:] = [d for d in dirs if d not in skip_dirs and not is_excluded(Path(root, d))]
-        except (OSError, PermissionError):
-            pass
+        # walk() skips .git itself, system folders and this assistant (never the user's work), so look for the
+        # .git folder in each listing.
+        for folder, _entries in walk(root_dir):
+            if (folder / '.git').exists():
+                git_repos.append(folder)
 
     unique_repos = sorted(list(set(git_repos)), key=lambda p: str(p))
     _notify(on_progress, f"Inspecting {len(unique_repos)} git repositories for {target_date} commits", None, "git")

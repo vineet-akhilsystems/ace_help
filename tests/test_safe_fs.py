@@ -3,6 +3,7 @@ import subprocess
 import sys
 import time
 from datetime import date
+from pathlib import Path
 import pytest
 from backend.services import safe_fs as fs
 
@@ -152,3 +153,29 @@ def test_several_scan_folders(monkeypatch, tmp_path):
     assert safe_fs.root_for('relative/a.py') == main.resolve()
     assert safe_fs.root_for(str(tmp_path / 'elsewhere')) == main.resolve()
     assert safe_fs.is_blocked_name('$RECYCLE.BIN') and safe_fs.is_blocked_name('System Volume Information')
+
+
+def test_whole_drive_scans_skip_windows_programs_and_app_data(tmp_path, monkeypatch):
+    from backend.services import safe_fs
+    for folder in ('Windows/System32', 'Program Files/App', 'Users/asha/AppData/Local/Google', 'Users/asha/Documents',
+                   'Users/asha/Desktop/project/node_modules/x', 'Users/asha/Desktop/project/windows'):
+        (tmp_path / folder).mkdir(parents=True)
+    for file in ('Windows/System32/a.dll', 'Program Files/App/b.exe', 'Users/asha/AppData/Local/Google/Cookies',
+                 'Users/asha/Documents/report.docx', 'Users/asha/Desktop/project/windows/main.cpp',
+                 'Users/asha/Desktop/project/node_modules/x/index.js'):
+        (tmp_path / file).write_text('x')
+    monkeypatch.setattr(safe_fs, 'is_drive_root', lambda path: Path(path) == tmp_path)  # tmp_path plays C:\
+    seen = {Path(e.path).relative_to(tmp_path).as_posix() for _folder, entries in safe_fs.walk(tmp_path) for e in entries
+            if e.is_file()}
+    assert seen == {'Users/asha/Documents/report.docx', 'Users/asha/Desktop/project/windows/main.cpp'}
+    with pytest.raises(safe_fs.AccessError):
+        safe_fs.allowed_path(str(tmp_path / 'Users/asha/AppData/Local/Google/Cookies'), tmp_path)
+    with pytest.raises(safe_fs.AccessError):
+        safe_fs.allowed_path(str(tmp_path / 'Windows/System32/a.dll'), tmp_path)
+    assert safe_fs.allowed_path(str(tmp_path / 'Users/asha/Documents/report.docx'), tmp_path).name == 'report.docx'
+
+
+def test_scan_tops_reads_a_folder_on_a_chosen_drive_once():
+    from backend.services.safe_fs import scan_tops
+    roots = [Path('C:/Users/asha/Desktop/work'), Path('C:/'), Path('D:/')]
+    assert scan_tops(roots) == [Path('C:/'), Path('D:/')]

@@ -228,3 +228,13 @@ def test_health_says_which_version_runs():
     with TestClient(main.app) as client:
         version = client.get('/health').json()['version']
     assert version is None or (version['commit'] and not version['note'].lower().startswith('feat'))
+
+
+def test_a_new_pc_starts_with_the_everyday_folders(env, tmp_path, monkeypatch):
+    for name in ('Documents', 'Desktop', 'Downloads'):
+        (tmp_path / name).mkdir()
+    monkeypatch.setattr(app_settings, 'known_folder', lambda name: tmp_path / name)
+    assert app_settings.suggested_folders() == [str(tmp_path / n) for n in ('Documents', 'Desktop', 'Downloads')]
+    env['AGENT_SCAN_ROOT'] = str(tmp_path / 'Desktop')  # once saved, the person's own choice stays
+    monkeypatch.setattr(app_settings, 'scan_roots', lambda: [tmp_path / 'Desktop'])
+    assert app_settings.suggested_folders() == [str(tmp_path / 'Desktop')]

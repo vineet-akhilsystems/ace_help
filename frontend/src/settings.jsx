@@ -103,7 +103,8 @@ export function Settings({modeSwitch, onSaved}) {
 
       <section id="settings-sources" className="panel dash-summary">
         <h3>What the app may look at to draft your day</h3>
-        <p className="dash-muted">Only the day you are drafting is read, and nothing is sent anywhere except to the AI helper below.</p>
+        <p className="dash-muted">All of these are on by default; untick anything you don't want read. Only the day you
+          are drafting is read, and nothing is sent anywhere except to your AI helper.</p>
         {settings.sources.map(s => <label key={s.id} className="check settings-source">
           <input type="checkbox" disabled={!s.available} checked={form.sources.includes(s.id)}
             onChange={e => setSource(s.id, e.target.checked)}/>
@@ -113,8 +114,10 @@ export function Settings({modeSwitch, onSaved}) {
 
       <section id="settings-folders" className="panel dash-summary">
         <h3>Folders and drives</h3>
-        <p className="dash-muted">The app looks at file names, documents and code changes you made in these places that day.
-          The first one is your main folder.</p>
+        <p className="dash-muted">The app looks at the documents, files and code you changed in these places that day. To
+          start with: Documents, Desktop and Downloads, the folders most people use every day. Tick a whole drive if your
+          work is elsewhere (Windows, program files and app data are always skipped), or add a folder. The first one is
+          your main folder.</p>
         <div className="pick-tools">
           {settings.drives.map(d => <label key={d} className="check">
             <input type="checkbox" checked={hasFolder(d)} onChange={e => setFolder(d, e.target.checked)}/>Whole {d} drive

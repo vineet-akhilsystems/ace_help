@@ -11,7 +11,7 @@ from backend.app_status import CACHE, leave_days, read_json
 from backend.config import setting
 from backend.services import work_context
 from backend.services.activity_gatherer import scan_git_activity
-from backend.services.safe_fs import AccessError, _git, git_log, is_blocked_name, is_excluded, scan_roots
+from backend.services.safe_fs import AccessError, _git, git_log, is_excluded, scan_roots, scan_tops, walk
 from backend.services.user_tickets import load_user_tickets, rank_for_day
 
 NOTE_NAME = re.compile(r'^(\d{1,2})[-_.](\d{1,2})[-_.](\d{2}|\d{4})$')
@@ -49,22 +49,20 @@ def find_daily_note(day: date, folder: Path) -> str | None:
 
 
 def scan_project_files(day: date, root: Path, limit: int = 300) -> list[dict]:
+    """Files and folders changed or created on day under root (a folder or a whole drive). Windows, program and
+    app-data folders are skipped; dates come with the folder listing, so a whole drive takes seconds."""
     found = []
-    for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
-        dirs[:] = [d for d in dirs if not d.startswith('.') and not is_blocked_name(d)
-                   and not is_excluded(Path(current, d))]
-        base = Path(current)
-        for name, kind in [(d, 'folder') for d in dirs] + [(f, 'file') for f in files]:
-            if name.startswith('.') or is_blocked_name(name):
-                continue
+    for _folder, entries in walk(root):
+        for entry in entries:
             try:
-                stat = (base / name).stat()
+                stat = entry.stat(follow_symlinks=False)
+                kind = 'folder' if entry.is_dir(follow_symlinks=False) else 'file'
             except OSError:
                 continue
             modified, created = datetime.fromtimestamp(stat.st_mtime), datetime.fromtimestamp(stat.st_ctime)
             if day in (modified.date(), created.date()):
                 stamp = modified if modified.date() == day else created
-                found.append({'path': str(base / name), 'kind': kind, 'created': created.date() == day,
+                found.append({'path': entry.path, 'kind': kind, 'created': created.date() == day,
                               'time': stamp.strftime('%H:%M')})
     return sorted(found, key=lambda f: f['time'])[:limit]
 
@@ -134,11 +132,12 @@ def work_files(files: list[dict], day: date, root: Path, per_group: int = 15) ->
 def day_context(day: date, user_notes: str | None, fallback_tickets) -> dict:
     roots = scan_roots()
     root = roots[0]
+    tops = scan_tops(roots)  # a folder on a chosen drive is read once, with the drive
     entry = read_json(CACHE, {}).get(day.isoformat()) or {}
     # The sources are independent and mostly wait on disk, git or the mail server, so read them side by side.
     with ThreadPoolExecutor(max_workers=8) as pool:
-        commits = pool.submit(scan_git_activity, day.isoformat(), roots)
-        files = [pool.submit(lambda r: work_files(scan_project_files(day, r, limit=2000), day, r), r) for r in roots]
+        commits = pool.submit(scan_git_activity, day.isoformat(), tops)
+        files = [pool.submit(lambda r: work_files(scan_project_files(day, r, limit=2000), day, r), r) for r in tops]
         extra = {key: pool.submit(collect, day) for key, collect in (
             ('aiSessions', work_context.ai_sessions), ('emails', work_context.emails), ('meetings', work_context.meetings),
             ('browsing', work_context.browser_history), ('recentDocuments', work_context.recent_documents))}

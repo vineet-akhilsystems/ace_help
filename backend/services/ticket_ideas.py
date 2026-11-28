@@ -7,7 +7,7 @@ from pathlib import Path
 
 from backend.config import NO_WINDOW
 from backend.services.activity_gatherer import get_scan_roots
-from backend.services.safe_fs import is_excluded
+from backend.services.safe_fs import is_excluded, skip_folder
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build",
              ".next", ".pytest_cache", ".idea", ".vscode", "coverage", ".cache"}
@@ -56,7 +56,7 @@ def find_ticket_ideas(start, end, roots=None):
         for root, dirs, files in os.walk(base, topdown=True, followlinks=False):
             # This assistant (and AGENT_EXCLUDE folders) is never the user's work.
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")
-                       and not is_excluded(Path(root, d))]
+                       and not skip_folder(Path(root), d) and not is_excluded(Path(root, d))]
             here = Path(root)
             project = here.relative_to(base).parts[0] if here != base else base.name
             git_dir = here / ".git"

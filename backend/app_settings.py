@@ -18,12 +18,14 @@ from backend.services.safe_fs import scan_roots
 SOURCES = {
     'email': ('Email', 'Subjects of mail you sent and received that day, from Outlook on this computer. '
                        'Automated mail is skipped; message text and addresses are not read.'),
-    'calendar': ('Meetings', 'Meetings in your Outlook calendar that day: title, time and organiser. Declined and '
-                             'cancelled meetings are skipped.'),
+    'calendar': ('Meetings, including Teams', 'Meetings in your Outlook calendar that day, Teams meetings included: '
+                                              'title, time and organiser. Declined and cancelled meetings are skipped. '
+                                              'Teams calls that were never in your calendar cannot be seen.'),
     'browser': ('Chrome history', 'Titles of work pages you opened in Chrome. Social, shopping and video sites are '
                                   'skipped; full web addresses are never read.'),
     'edge': ('Edge history', 'Titles of work pages you opened in Microsoft Edge, with the same rules as Chrome.'),
-    'recent': ('Recent documents', 'Names of files you opened that day (Word, Excel, PDF and so on).'),
+    'recent': ('Recent documents', 'Names of documents you opened that day: Word, Excel, PowerPoint, PDF and others, '
+                                   'wherever they are. Only names are read, not what is inside.'),
     'claude': ('Claude Code chats', 'What you asked Claude Code that day (for developers).'),
     'codex': ('Codex chats', 'What you asked Codex that day (for developers).'),
     'antigravity': ('Antigravity chats', 'What you asked Antigravity (the app or the agy command) that day '
@@ -100,12 +102,45 @@ def drives() -> list[str]:
     return [f'{letter}:\\' for letter in string.ascii_uppercase if Path(f'{letter}:\\').exists()]
 
 
+def fixed_drives() -> list[str]:
+    """This PC's own disks (C:, D:, ...), without CD/DVD, USB sticks or network drives."""
+    try:
+        import ctypes
+        kind = ctypes.windll.kernel32.GetDriveTypeW
+        return [d for d in drives() if kind(d) == 3]  # DRIVE_FIXED
+    except (AttributeError, OSError):
+        return drives()
+
+
+# Windows' own ids for the folders people use every day; OneDrive may have moved Desktop and Documents.
+DAILY_FOLDERS = {'Documents': '{FDD39AD0-238F-46AF-ADB4-6C85480369C7}', 'Desktop': '{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}',
+                 'Downloads': '{374DE290-123F-4565-9164-39C4925E467B}'}
+
+
+def known_folder(name: str) -> Path:
+    """Where Windows keeps Documents, Desktop or Downloads for this user (home\\<name> if it cannot say)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        from uuid import UUID
+        guid = (ctypes.c_byte * 16).from_buffer_copy(UUID(DAILY_FOLDERS[name]).bytes_le)
+        found = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(found)) == 0:
+            path = Path(found.value)
+            ctypes.windll.ole32.CoTaskMemFree(found)
+            return path
+    except (AttributeError, OSError, ValueError):
+        pass
+    return Path.home() / name
+
+
 def suggested_folders() -> list[str]:
-    """The folders already in use, or (on a new PC) Documents and Desktop."""
+    """The folders already in use, or (on a new PC) the ones people use every day: Documents (the main folder),
+    Desktop and Downloads. Whole drives are one tick away in Settings."""
     if setting('AGENT_SCAN_ROOT'):
         return [str(root) for root in scan_roots() if root.exists()]
-    home = Path.home()
-    return [str(p) for p in (home / 'Documents', home / 'Desktop') if p.exists()]
+    folders = [known_folder(name) for name in DAILY_FOLDERS]
+    return [str(p) for p in dict.fromkeys(folders) if p.is_dir()] or [str(Path.home())]
 
 
 def read_settings() -> dict:
@@ -120,7 +155,7 @@ def read_settings() -> dict:
         'sources': [{'id': key, 'label': label, 'help': help, 'on': work_context.enabled(key),
                      'available': work_context.available(key)} for key, (label, help) in SOURCES.items()],
         'folders': suggested_folders(),
-        'drives': drives(),
+        'drives': fixed_drives(),
         'agent': setting('AGENT_DEFAULT', 'antigravity'),
         'agents': agent_runner.available_agents(),
         'autoSave': timesheet_autosave(),

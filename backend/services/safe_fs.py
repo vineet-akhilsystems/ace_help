@@ -13,6 +13,12 @@ SKIP_DIRS = {'.git', 'node_modules', '.venv', 'venv', '__pycache__', 'runtime', 
              '.pytest_cache'}
 SECRET_FILES = {'storage_state.json'}  # plus every storage_state_*.json (other ACE accounts' logins)
 SECRET_SUFFIXES = ('.pem', '.key', '.pfx', '.p12', '.jks', '.env')
+# Windows and program folders, never anyone's work: skipped when scanning whole drives and never opened by agents.
+# AppData also holds browser profiles (cookies, saved logins). Names here are blocked at any depth.
+SYSTEM_DIRS = {'appdata', 'program files', 'program files (x86)', 'programdata', 'windows.old', 'msocache',
+               'config.msi', 'perflogs', 'site-packages', 'onedrivetemp'}
+# Only at the top of a drive (a project may have its own 'windows' or 'drivers' folder).
+DRIVE_TOP_DIRS = {'windows', 'recovery', 'intel', 'amd', 'nvidia', 'drivers', 'boot', 'efi'}
 GIT_READ_TIMEOUT_SECONDS = 10
 
 
@@ -67,7 +73,8 @@ def is_blocked_name(name: str) -> bool:
     # Dot-names cover .env*, .git, .claude settings, .npmrc and similar files that often hold tokens.
     lower = name.lower()
     # '$RECYCLE.BIN' and 'System Volume Information' sit at the top of every drive.
-    return (lower.startswith(('.', '$')) or lower == 'system volume information' or lower in SKIP_DIRS or lower in SECRET_FILES or (lower.startswith('storage_state_') and lower.endswith('.json')) or lower.endswith(SECRET_SUFFIXES)
+    return (lower.startswith(('.', '$')) or lower == 'system volume information' or lower in SKIP_DIRS
+            or lower in SYSTEM_DIRS or lower in SECRET_FILES or (lower.startswith('storage_state_') and lower.endswith('.json')) or lower.endswith(SECRET_SUFFIXES)
             or lower.startswith('id_rsa') or 'credential' in lower)
 
 
@@ -81,6 +88,60 @@ class AccessError(ValueError):
     pass
 
 
+def is_drive_root(path: Path) -> bool:
+    return Path(path).parent == Path(path)
+
+
+def skip_folder(parent: Path, name: str) -> bool:
+    """True for folders never scanned: private/generated names, system folders, and Windows' own folders at the
+    top of a drive."""
+    lower = name.lower()
+    return is_blocked_name(name) or (lower in DRIVE_TOP_DIRS and is_drive_root(parent))
+
+
+def walk(root: Path):
+    """Fast read-only walk for whole drives: yields (folder, entries) with os.DirEntry items whose stat() Windows
+    already returned with the listing. Skips skip_folder() folders and excluded ones (this app, AGENT_EXCLUDE)."""
+    # is_excluded() resolves the path and reads the settings each time: too slow for every folder of a drive. A
+    # walk never follows links, so plain names and paths are compared here, once per folder.
+    if is_excluded(Path(root)):
+        return
+    app_name = ROOT.name.casefold()
+    excluded = {os.path.normcase(str(folder)) for folder in excluded_folders()}
+    stack = [Path(root)]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as listing:
+                entries = list(listing)
+        except OSError:
+            continue
+        kept = []
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            if is_dir:
+                if (skip_folder(folder, entry.name) or entry.name.casefold() == app_name
+                        or os.path.normcase(entry.path) in excluded):
+                    continue
+                stack.append(Path(entry.path))
+            elif is_blocked_name(entry.name):
+                continue
+            kept.append(entry)
+        yield folder, kept
+
+
+def scan_tops(roots: list[Path]) -> list[Path]:
+    """The roots to walk: one inside another (a folder on a chosen drive) is covered by the outer one."""
+    tops = []
+    for root in roots:
+        if not any(top == root or top in root.parents for top in tops):
+            tops = [top for top in tops if root not in top.parents] + [root]
+    return tops
+
+
 def allowed_path(path: str, root: Path) -> Path:
     candidate = Path(path)
     if not candidate.is_absolute():
@@ -90,7 +151,8 @@ def allowed_path(path: str, root: Path) -> Path:
         relative = resolved.relative_to(root)
     except (OSError, ValueError):
         raise AccessError(f'{path} is outside the allowed folder ({root}) or does not exist.') from None
-    if any(is_blocked_name(part) for part in relative.parts):
+    if any(is_blocked_name(part) for part in relative.parts) or (
+            relative.parts and relative.parts[0].lower() in DRIVE_TOP_DIRS and is_drive_root(root)):
         raise AccessError(f'{path} is private or generated content and cannot be opened.')
     if is_excluded(resolved):
         raise AccessError(f'{path} is in a folder excluded from timesheet work (the ACE assistant itself).')
@@ -103,7 +165,8 @@ def list_dir(path: str, root: Path) -> list[dict]:
         raise AccessError(f'{path} is not a folder.')
     entries = []
     for item in sorted(folder.iterdir()):
-        if item.name.startswith('.') or is_blocked_name(item.name) or is_excluded(item):
+        if item.name.startswith('.') or is_blocked_name(item.name) or is_excluded(item) or (
+                item.is_dir() and skip_folder(folder, item.name)):
             continue
         try:
             stat = item.stat()

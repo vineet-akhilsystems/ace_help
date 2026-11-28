@@ -424,3 +424,11 @@ def test_outlook_sources_need_outlook(monkeypatch, tmp_path):
     assert wc.emails(DAY) == [] and wc.meetings(DAY) == []
     monkeypatch.setattr(wc, 'outlook_installed', lambda: True)
     assert wc.available('email') and wc.available('calendar')
+
+
+def test_teams_meetings_are_marked():
+    raw = [{'start': at(11), 'end': at(11, 30), 'subject': 'Weekly HR sync', 'organizer': 'Asha Rao',
+            'location': 'Microsoft Teams Meeting'},
+           {'start': at(12), 'end': at(12, 30), 'subject': 'Interview', 'organizer': 'Ravi', 'location': 'Room 2'}]
+    found = wc.meetings(DAY, read=lambda: raw)
+    assert found[0]['online'] == 'Microsoft Teams' and 'online' not in found[1]

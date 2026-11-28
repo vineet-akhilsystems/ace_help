@@ -133,6 +133,11 @@ export function Welcome({onDone}) {
       </section>}
 
       {step === 3 && <section>
+        <p><b>What the app reads to draft your day</b></p>
+        <p className="dash-muted">Everything is on to start with: your Documents, Desktop and Downloads folders, sent
+          and received email subjects, meetings including Teams, the documents you opened anywhere (Word, Excel,
+          PowerPoint, PDF…), browser page titles and your AI chats. Only the day being drafted is read, and passwords
+          and app data are never read. Change any of it, or add whole drives, in Settings.</p>
         <p><b>Which tabs do you need?</b></p>
         <p className="dash-muted">Dashboard, Timesheet and Settings are always shown. Untick the tabs you don't use.</p>
         {OPTIONAL_TABS.map(([key, label, help]) => <label key={key} className="check settings-source">
