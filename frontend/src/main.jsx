@@ -8,6 +8,7 @@ import {Dashboard} from './dashboard';
 import {TicketIdeas} from './ticket-ideas';
 import {TicketAssign} from './ticket-assign';
 import {Settings} from './settings.jsx';
+import {AceActivity} from './ace-activity';
 import './style.css';
 
 function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
@@ -584,7 +585,7 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
                 </article>
               );
             })}
-            {results.notStarted.length>0&&<p className="warning">Not started: {results.notStarted.join(', ')}</p>}
+            {results.notStarted.length>0&&<p className="warning">{results.stopped?'Stopped by you. ':''}Not started: {results.notStarted.join(', ')}</p>}
             {!health?.saveEnabled&&<p className="warning">Keep the backend and ACE tabs open until you have saved each day. Nothing has been submitted by this app.</p>}
           </section>
         )}
@@ -622,12 +623,13 @@ function Root() {
   const createTickets = rows => {setTicketJob({rows, at: Date.now()}); setMode('tasks');};
   const ticketsLinked = (result, back) => {setLinked({...result, at: Date.now()}); if (back) setMode('timesheet');};
   return <>
-    <div hidden={mode!=='dashboard'}><Dashboard modeSwitch={modeSwitch} onFillDay={fillDay}/></div>
+    <div hidden={mode!=='dashboard'}><Dashboard modeSwitch={modeSwitch} onFillDay={fillDay} active={mode==='dashboard'}/></div>
     <div hidden={mode!=='timesheet'}><App modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='ideas'}><TicketIdeas modeSwitch={modeSwitch} onDraft={draftIdeas}/></div>
     <div hidden={mode!=='tasks'}><TaskApp modeSwitch={modeSwitch} ideaNotes={ideaNotes} ticketJob={ticketJob} onLinked={ticketsLinked} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='assign'}><TicketAssign modeSwitch={modeSwitch}/></div>
     <div hidden={mode!=='settings'}><Settings modeSwitch={modeSwitch} onSaved={() => setSettingsAt(Date.now())}/></div>
+    <AceActivity/>
   </>;
 }
 

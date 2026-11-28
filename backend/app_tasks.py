@@ -13,7 +13,7 @@ except ImportError:
         pass
 from backend.app_models import StrictModel, ts_client, ts_module
 from backend.app_rules import is_working_day
-from backend.app_session import PortalError
+from backend.app_session import PortalError, should_stop, work
 from backend.app_timesheet import normalize, set_widget, settle
 from backend.config import RUNTIME, setting
 
@@ -515,7 +515,7 @@ class TaskCreator:
         return page
 
     async def refresh_options(self):
-        async with self.session.lock:
+        async with work(self.session, "Reading the New Task form's lists from ACE"):
             page = await self.open_form()
             try:
                 raw = await page.evaluate(READ_FORM_JS)
@@ -683,11 +683,14 @@ class TaskCreator:
         ACE (.ticket, .description); a draft with the same description is not saved. match_assignee: a duplicate
         must also be for the same person (Ticket assignment)."""
         known = list(known)
-        async with self.session.lock:
+        label = 'Creating' if save else 'Filling'
+        async with work(self.session, f'{label} {len(drafts)} ticket(s) in ACE', stoppable=True):
             results, not_started = [], []
+            stopped = False
             # Each ticket has its own tab, so one that fails is reported and the rest still go through.
             for i, draft in enumerate(drafts, start=1):
-                if proceed and not proceed(i):
+                stopped = should_stop(self.session)  # Stop takes effect between tickets, never inside one
+                if stopped or (proceed and not proceed(i)):
                     not_started = list(range(i, len(drafts) + 1))
                     break
                 results.append(await self.fill_one(i, draft, save, known, match_assignee))
@@ -695,5 +698,5 @@ class TaskCreator:
                     page = self.tabs.pop(self.draft_key(draft), None)
                     if page and not page.is_closed():
                         await page.close()
-            return {'tasks': results, 'notStarted': not_started,
+            return {'tasks': results, 'notStarted': not_started, 'stopped': stopped,
                     'saved': any(r['status'] == 'saved' for r in results)}

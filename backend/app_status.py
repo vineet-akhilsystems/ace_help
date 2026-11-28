@@ -1,15 +1,18 @@
 import json
 from datetime import date, datetime, timedelta, timezone
 from backend.app_rules import clock, is_working_day
-from backend.app_session import PortalError
+import asyncio
+from backend.app_session import STOPPED, PortalError, busy_message, should_stop, work
 from backend.app_timesheet import PATH, set_report_date
 from backend.config import RUNTIME
 
 FULL_DAY = 9 * 60
 RECENT_DAYS = 5
-FILL_EVENTS = ('filled_not_saved', 'interrupted')
+FILL_EVENTS = ('filled_not_saved', 'interrupted', 'saved')
 CACHE = RUNTIME / 'status_cache.json'
 LEAVE = RUNTIME / 'leave_days.json'
+# A month check started while ACE is reading tickets or form lists waits this long for it instead of failing.
+WAIT_SECONDS = 120
 
 
 def saved_minutes(rows):
@@ -125,8 +128,11 @@ def month_status(month, today):
     days = []
     for day in calendar_days(month):
         key = day.isoformat()
-        entry = cache.get(key, {})
-        days.append(classify(day, entry.get('minutes'), audit.get(key), key in leave, today,
+        entry, event = cache.get(key, {}), audit.get(key)
+        if event and event['event'] == 'saved' and event['at'] > (entry.get('checkedAt') or ''):
+            # The app saved this day after the last ACE check and confirmed the rows: no new check is needed.
+            entry = {'minutes': saved_minutes(event.get('observedRows') or []), 'checkedAt': event['at']}
+        days.append(classify(day, entry.get('minutes'), event, key in leave, today,
                              entry.get('error'), entry.get('checkedAt')))
     counted = [d for d in days if d['status'] not in ('weekend', 'future')]
     counts = {s: sum(d['status'] == s for d in counted)
@@ -143,8 +149,8 @@ class StatusScanner:
 
     async def scan_day(self, day):
         if self.session.lock.locked():
-            raise PortalError('ACE is busy filling or loading. Try again when it finishes.')
-        async with self.session.lock:
+            raise PortalError(busy_message(self.session))
+        async with work(self.session, f'Checking {day.strftime("%d %b")} in ACE'):
             page = await self.session.background(PATH)
             await set_report_date(page, day.isoformat())
             await self.portal.check_date(page, day.isoformat())
@@ -161,11 +167,12 @@ class StatusScanner:
         days = dates_to_scan(month_days(month, today), read_json(CACHE, {}), leave_days(), full)
         if not days:
             return 0
-        if self.session.lock.locked():
-            raise PortalError('ACE is busy filling or loading. Try again when it finishes.')
-        async with self.session.lock:
+        await self.wait_for_ace(on_progress)
+        async with work(self.session, f'Checking {len(days)} day(s) of the month in ACE', stoppable=True):
             page = await self.session.background(PATH)
             for i, day in enumerate(days, start=1):
+                if should_stop(self.session):
+                    raise PortalError(STOPPED)
                 on_progress(f'Checking {day.strftime("%a %d %b")}', f'{i} of {len(days)}', 'search')
                 stamp = datetime.now(timezone.utc).isoformat()
                 try:
@@ -181,3 +188,15 @@ class StatusScanner:
                 if 'error' in entry:
                     on_progress(f'Could not read {day.strftime("%d %b")}', entry['error'], 'warn')
         return len(days)
+
+    async def wait_for_ace(self, on_progress):
+        """Wait up to WAIT_SECONDS for the job holding ACE (often the ticket list loading at start-up)."""
+        if not self.session.lock.locked():
+            return
+        on_progress('Waiting for ACE to finish another job', busy_message(self.session), 'clock')
+        waited = 0.0
+        while self.session.lock.locked():
+            if waited >= WAIT_SECONDS:
+                raise PortalError(busy_message(self.session))
+            await asyncio.sleep(0.05)
+            waited += 0.05

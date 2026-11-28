@@ -95,3 +95,30 @@ def test_zero_hour_ace_auto_rows_are_ignored():
     assert parse_grid([auto]) == []
     rows = parse_grid([real, auto])
     assert len(rows) == 1 and rows[0]['start'] == '10:00' and rows[0]['end'] == '19:30'
+
+
+def test_day_the_app_saved_shows_filled_without_a_new_ace_check(tmp_path, monkeypatch):
+    import json
+    from backend import app_status
+    monkeypatch.setattr(app_status, 'RUNTIME', tmp_path)
+    monkeypatch.setattr(app_status, 'CACHE', tmp_path / 'status_cache.json')
+    monkeypatch.setattr(app_status, 'LEAVE', tmp_path / 'leave_days.json')
+    # The last ACE check (morning) saw 0 hours on both days; later the app saved 22 Sep and only filled 23 Sep.
+    app_status.write_json(app_status.CACHE, {
+        '2026-09-22': {'minutes': 0, 'rows': 0, 'checkedAt': '2026-09-29T04:00:00+00:00'},
+        '2026-09-23': {'minutes': 0, 'rows': 0, 'checkedAt': '2026-09-29T04:00:00+00:00'}})
+    events = [{'at': '2026-09-29T06:00:00+00:00', 'event': 'saved', 'plan': {'date': '2026-09-22'},
+               'observedRows': FULL},
+              {'at': '2026-09-29T06:05:00+00:00', 'event': 'filled_not_saved', 'plan': {'date': '2026-09-23'},
+               'observedRows': FULL},
+              # An app save older than the last ACE check does not override what ACE showed.
+              {'at': '2026-09-29T03:00:00+00:00', 'event': 'saved', 'plan': {'date': '2026-09-21'},
+               'observedRows': FULL}]
+    app_status.write_json(app_status.CACHE, {**json.loads(app_status.CACHE.read_text(encoding='utf-8')),
+                                             '2026-09-21': {'minutes': 0, 'rows': 0,
+                                                            'checkedAt': '2026-09-29T04:00:00+00:00'}})
+    (tmp_path / 'audit.jsonl').write_text('\n'.join(json.dumps(e) for e in events), encoding='utf-8')
+    days = {d['date']: d for d in app_status.month_status('2026-09', TODAY)['days']}
+    assert days['2026-09-22']['status'] == 'filled' and days['2026-09-22']['savedHours'] == '09:30'
+    assert days['2026-09-23']['status'] == 'missing'
+    assert days['2026-09-21']['status'] == 'missing'

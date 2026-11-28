@@ -56,7 +56,9 @@ reads them with `streamEvents` in `frontend/src/api.js`).
 - `app_session.py` — Playwright with the system Chrome (`ACE_BROWSER_CHANNEL`, default `chrome`). A **visible**
   browser for tabs the user must see (fills) and a **headless reader** (`session.background(path)`) for ticket and
   status reads. Login state is cached in `runtime/storage_state.json`; ACE's login form has to be submitted twice.
-  `session.lock` serialises all ACE work.
+  `session.lock` serialises all ACE work; take it with `app_session.work(session, label, stoppable)` so busy
+  messages, `/health.ace` and the Stop bar (`ace-activity.jsx`, `POST /ace/stop`) name the job. Stoppable jobs check
+  `should_stop(session)` between days/tickets/pages, never inside one.
 - `app_timesheet.py` — Daily Task Report (`/TimeSheet/TimeSheet.aspx?Mpg=P3`): fills rows, verifies the grid, keeps
   one tab per date, saves a day only with `ACE_TIMESHEET_AUTOSAVE` on, after a verified fill (otherwise the user saves). After filling, removes ACE's unsaved zero-length rows (`hdnRowId=0`,
   start == end, total 00:00; `remove_injected`; saved rows are never touched). Also scrapes the user's Assigned tickets (`tickets()`, cached in

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {leadingBlanks, pendingDays, progress, shiftMonth} from './status';
+import {aceActivityText, leadingBlanks, pendingDays, progress, shiftMonth} from './status';
 
 describe('dashboard status helpers', () => {
   it('lists pending days oldest first', () => {
@@ -21,5 +21,14 @@ describe('dashboard status helpers', () => {
   it('places the 1st under the right weekday', () => {
     expect(leadingBlanks('2026-09')).toBe(1); // 1 Sep 2026 is a Tuesday
     expect(leadingBlanks('2026-06')).toBe(0); // 1 Jun 2026 is a Monday
+  });
+});
+
+describe('aceActivityText', () => {
+  it('names the running ACE job', () => {
+    const ace = {label: 'Reading your assigned tickets from ACE', since: '17:40', stoppable: true};
+    expect(aceActivityText(null)).toBe('');
+    expect(aceActivityText(ace)).toBe('ACE is busy: Reading your assigned tickets from ACE (since 17:40)');
+    expect(aceActivityText(ace, true)).toMatch(/^Stopping: Reading your assigned tickets/);
   });
 });

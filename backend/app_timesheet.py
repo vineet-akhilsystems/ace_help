@@ -8,7 +8,7 @@ except ImportError:
     # Browser failures are reported by Session.start(); keep non-browser routes available.
     class PlaywrightError(Exception):
         pass
-from backend.app_session import PortalError
+from backend.app_session import STOPPED, PortalError, should_stop, work
 from backend.config import RUNTIME
 from backend.app_models import DayPlan, Ticket
 from backend.app_rules import today_ist
@@ -448,21 +448,25 @@ class Timesheets:
     async def fill(self, plans, save=False):
         if len({p.date for p in plans}) != len(plans):
             raise ValueError('Duplicate dates in a fill request are not allowed.')
-        async with self.session.lock:
-            results = []
+        label = 'Filling and saving the timesheet in ACE' if save else 'Filling the timesheet in ACE'
+        async with work(self.session, f'{label} ({len(plans)} day(s))', stoppable=True):
+            results, not_started = [], []
             blocked = False  # after an unconfirmed Save, the remaining days are only filled
-            for plan in plans:
+            for i, plan in enumerate(plans):
+                if should_stop(self.session):  # Stop takes effect between days, never inside one
+                    not_started = [p.date for p in plans[i:]]
+                    break
                 result = await self.fill_one(plan, save=save and not blocked)
                 if blocked and result['status'] == 'filled':
                     result['message'] = ("Not saved: an earlier day's Save could not be confirmed. "
                                          'Check ACE, then save this day yourself.')
                 blocked = blocked or result['status'] == 'unconfirmed'
                 results.append(result)
-            return {'days': results, 'notStarted': [],
+            return {'days': results, 'notStarted': not_started, 'stopped': bool(not_started),
                     'saved': bool(save and results and all(d['status'] == 'saved' for d in results))}
 
     async def tickets(self):
-        async with self.session.lock:
+        async with work(self.session, 'Reading your assigned tickets from ACE', stoppable=True):
             page = await self.session.background('/Tasks/TaskPageN.aspx')
             try:
                 assigned = page.locator('#ctl00_ContentPlaceHolder1_Tasks1_btnSent')
@@ -482,6 +486,8 @@ class Timesheets:
                 max_pages = 20
 
                 while current_page <= max_pages:
+                    if should_stop(self.session):  # nothing is cached: the previous ticket list stays
+                        raise PortalError(STOPPED)
                     rows = await grid.locator('tr').evaluate_all(
                         "rows => rows.filter(r => r.querySelector('td') && !r.querySelector('th')).map(r => Array.from(r.children).map(c => c.innerText.trim()))")
                     for cells in rows:

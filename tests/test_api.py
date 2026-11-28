@@ -241,3 +241,16 @@ def test_fill_refuses_a_client_or_module_ace_does_not_have(monkeypatch):
         monkeypatch.setattr(app_settings, 'ace_lists', lambda: {})
         bad['tasks'][0]['module'] = 'Payroll'
         assert client.post('/fill', json=[bad], headers=HEADERS).status_code == 200
+
+
+def test_health_names_the_ace_job_and_stop_asks_it_to_stop(monkeypatch):
+    main = quiet_app(monkeypatch)
+    with TestClient(app) as client:
+        assert client.get('/health').json()['ace'] is None
+        assert client.post('/ace/stop', headers={'X-ACE-Client': '1'}).json() == {'stopping': None}
+        main.session.activity = {'label': 'Reading your assigned tickets from ACE', 'since': '17:40',
+                                'stoppable': True}
+        main.session.lock.held = True
+        assert client.get('/health').json()['ace']['label'] == 'Reading your assigned tickets from ACE'
+        answer = client.post('/ace/stop', headers={'X-ACE-Client': '1'}).json()
+        assert answer == {'stopping': 'Reading your assigned tickets from ACE'} and main.session.stop_requested

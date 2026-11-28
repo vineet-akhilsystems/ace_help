@@ -20,7 +20,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from backend.app_session import Session, PortalError
+from backend.app_session import Session, PortalError, busy_message, request_stop
 from backend.app_timesheet import Timesheets
 from backend.app_status import StatusScanner, month_status, set_leave
 from backend.app_tasks import (TaskCreator, TaskDraft, TaskPlanRequest, TicketLinkRequest, TimesheetTicketRequest,
@@ -170,7 +170,7 @@ def app_busy() -> bool:
 async def health():
     lo, hi = shift_window()
     return {'status': 'ok', 'today': today_ist().isoformat(), 'saveEnabled': timesheet_autosave(),
-            'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}, 'busy': app_busy(), 'shift': {'start': clock_text(lo), 'earliest': clock_text(lo), 'latest': clock_text(hi)}}
+            'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}, 'busy': app_busy(), 'ace': getattr(session, 'activity', None), 'shift': {'start': clock_text(lo), 'earliest': clock_text(lo), 'latest': clock_text(hi)}}
 
 
 @app.get('/settings')
@@ -181,9 +181,16 @@ async def settings_read():
 @app.post('/settings')
 async def settings_save(update: app_settings.SettingsUpdate):
     if session.lock.locked():
-        raise HTTPException(409, 'ACE is busy. Save the settings when the current fill has finished.')
+        raise HTTPException(409, busy_message(session).replace('Wait for it to finish', 'Save the settings when it has finished'))
     result = app_settings.save_settings(update)
     return {**result, 'settings': app_settings.read_settings()}
+
+
+@app.post('/ace/stop')
+async def ace_stop():
+    """Stop the running ACE job at its next safe point: between days or tickets, never halfway through one."""
+    label = request_stop(session)
+    return {'stopping': label}
 
 
 @app.post('/settings/pick-folder')

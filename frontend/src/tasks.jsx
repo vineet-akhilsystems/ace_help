@@ -141,7 +141,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
     const links = res.tasks.filter(r => r.ticket && list[sent[r.index - 1]].link)
       .map(r => ({...list[sent[r.index - 1]].link, ticket:r.ticket}));
     if (links.length) onLinked({links, tickets:res.tickets || []}, false);
-    if (res.notStarted?.length) setError(`Stopped after a problem; ticket ${res.notStarted.map(n => sent[n - 1] + 1).join(', ')} not started.`);
+    if (res.notStarted?.length) setError(`${res.stopped ? 'Stopped by you' : 'Stopped after a problem'}; ticket ${res.notStarted.map(n => sent[n - 1] + 1).join(', ')} not started.`);
     setTimeout(() => document.querySelector('.panel.result')?.scrollIntoView({behavior:'smooth'}), 150);
   };
   const send = (save, list = tasks) => work(save ? 'Creating tickets in ACE…' : 'Filling ACE tabs…', () => sendNow(save, list, options));

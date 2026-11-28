@@ -1,5 +1,7 @@
 import asyncio
 import re
+from contextlib import asynccontextmanager
+from datetime import datetime
 from urllib.parse import urlparse
 from backend.config import RUNTIME, setting
 
@@ -9,6 +11,41 @@ class PortalError(RuntimeError):
 
 
 SLOW_PAGE = 45000  # ms allowed for an ACE document to arrive
+STOPPED = 'Stopped by you. Everything finished before Stop is kept.'
+
+
+@asynccontextmanager
+async def work(session, label, stoppable=False):
+    """Hold the session's ACE lock for one job and name it (session.activity), so a busy message, /health and the
+    Stop button can say what is running. stoppable: the job checks should_stop() between its steps. Works on any
+    object with a .lock, including test fakes."""
+    async with session.lock:
+        session.activity = {'label': label, 'since': datetime.now().strftime('%H:%M'), 'stoppable': stoppable}
+        session.stop_requested = False
+        try:
+            yield
+        finally:
+            session.activity, session.stop_requested = None, False
+
+
+def busy_message(session) -> str:
+    activity = getattr(session, 'activity', None)
+    if not activity:
+        return 'ACE is busy. Try again when it finishes.'
+    return f"ACE is busy: {activity['label']} (since {activity['since']}). Wait for it to finish, or press Stop."
+
+
+def request_stop(session):
+    """Ask the running job to stop at its next safe point (between days or tickets). Returns its label, or None."""
+    activity = getattr(session, 'activity', None)
+    if not activity or not activity.get('stoppable'):
+        return None
+    session.stop_requested = True
+    return activity['label']
+
+
+def should_stop(session) -> bool:
+    return bool(getattr(session, 'stop_requested', False))
 
 
 class Session:
@@ -16,6 +53,7 @@ class Session:
     def __init__(self, account='ACE', state='storage_state.json'):
         self.account, self.state_file = account, RUNTIME / state
         self.lock = asyncio.Lock()
+        self.activity, self.stop_requested = None, False  # see work()
         self.driver = self.browser = self.context = None
         self.reader = self.reader_context = self.background_page = None
         self.base = setting('ACE_BASE_URL', 'http://ace.akhilsystems.com', 'BASE_URL').rstrip('/')

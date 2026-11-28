@@ -1306,3 +1306,23 @@ footer {
 .settings-folders { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .settings-folders li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
 .settings .pick-tools input:not([type]) { flex: 1; min-width: 220px; }
+
+/* The ACE job running now, on every tab (ace-activity.jsx) */
+.ace-activity {
+  position: fixed;
+  right: 16px;
+  bottom: 70px;
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 8px 10px 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #233d2f;
+  color: white;
+  border-radius: 8px;
+  font-size: 12px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.15);
+  z-index: 60;
+}
+.ace-activity button { color: white; border-color: rgba(255,255,255,0.5); padding: 3px 10px; flex-shrink: 0; }
+.ace-activity button:hover { background: rgba(255,255,255,0.12); }

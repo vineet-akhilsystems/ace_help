@@ -29,3 +29,10 @@ export function leadingBlanks(month) {
   const [y, m] = month.split('-').map(Number);
   return (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7;
 }
+
+// The job holding ACE right now (from /health.ace), in words for the bar on every tab.
+export function aceActivityText(ace, stopping = false) {
+  if (!ace) return '';
+  if (stopping) return `Stopping: ${ace.label}. The step in progress finishes first…`;
+  return `ACE is busy: ${ace.label} (since ${ace.since})`;
+}

@@ -196,3 +196,25 @@ Frontend: `npm test`: 5 files, 90 passed. `npm run build`: built.
   text with its ends trimmed. No such pair is known in the real lists.
 - The task-form fill (`app_tasks`) also uses `set_widget`, so it now accepts padded option texts as well. This
   only adds matches; it does not change any match that already worked.
+
+## Extra (user, 2026-11-28): the Dashboard turns green after a fill
+
+The user asked: "when I filled a day and come back to the dashboard, it should update in real time and mark it
+green". This is not committed.
+
+- **Cause:** the Dashboard colours days from `runtime/status_cache.json`, which only an ACE check writes. When the
+  app saves a day itself (autosave), it confirms the rows and writes a `saved` event to `audit.jsonl`, but
+  `month_status` never read that event. The day stayed "Not filled" until "Check ACE". Days the user saves by hand
+  in ACE were already covered: the Timesheet tab re-checks filled-but-unsaved days every 15 s with
+  `/status/check-day`.
+- **Fix, `backend/app_status.py`:** `FILL_EVENTS` now includes `saved`. In `month_status`, a `saved` event newer
+  than the day's last ACE check counts as that check, with minutes taken from the rows the save confirmed. A save
+  older than the last ACE check does not override what ACE showed.
+- **Fix, `frontend/src/dashboard.jsx` and `main.jsx` (Root):** the Dashboard gets an `active` prop and reloads
+  `/status` as soon as it is shown again, instead of waiting for the next 15 s poll.
+- **Test:** `tests/test_status.py::test_day_the_app_saved_shows_filled_without_a_new_ace_check`. RED: `missing`
+  instead of `filled`. GREEN: test_status 14 passed, test_api 13, test_agent_context 17. `npm test`: 91 passed.
+  `npm run build`: built.
+- **Note:** another change was in progress in the same tree at the same time (ACE activity bar / Stop:
+  `app_session`, `app_status` scan locking, `ace-activity.jsx`). My edits are in separate places
+  (`month_status`, `FILL_EVENTS`, the Dashboard) and leave that work untouched.

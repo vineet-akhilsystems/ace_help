@@ -9,7 +9,7 @@ const longDate = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-IN', 
 const monthName = month => new Date(month + '-01T12:00:00').toLocaleDateString('en-IN', {month:'long', year:'numeric'});
 const checkedTime = iso => new Date(iso).toLocaleString('en-IN', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
 
-export function Dashboard({modeSwitch, onFillDay}) {
+export function Dashboard({modeSwitch, onFillDay, active}) {
   const [thisMonth, setThisMonth] = useState('');
   const [month, setMonth] = useState('');
   const [status, setStatus] = useState(null);
@@ -29,6 +29,10 @@ export function Dashboard({modeSwitch, onFillDay}) {
     }, 15000);
     return () => clearInterval(timer);
   }, [month]);
+  // Back on the dashboard (e.g. after filling a day): show the latest status at once, not on the next poll.
+  useEffect(() => {
+    if (active && month) api('/status?month=' + month).then(setStatus).catch(() => {});
+  }, [active]);
 
   async function checkAce(full) {
     setError(''); setScan({step:'Opening ACE…', detail:null});

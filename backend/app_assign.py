@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pydantic import BaseModel, Field, ValidationError
 from backend.app_models import StrictModel
 from backend.app_rules import today_ist
-from backend.app_session import PortalError
+from backend.app_session import PortalError, work
 from backend.app_tasks import (TaskDraft, check_drafts, description_key, duplicate_message, load_form,
                                match_new_tickets, option_texts, same_person)
 from backend.app_timesheet import set_widget, settle
@@ -103,7 +103,7 @@ def write_ticket(path, row, column, ticket):
 
 async def sent_tickets(session, days=2):
     """Tickets this account created in the last few days, from ACE's Sent list (never its Select link: it hangs ACE)."""
-    async with session.lock:
+    async with work(session, "Reading the ticket account's Sent list in ACE"):
         page = await session.background('/Tasks/TaskPageN.aspx')
         try:
             return await read_sent(page, days)
