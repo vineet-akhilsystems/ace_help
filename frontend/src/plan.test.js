@@ -1,5 +1,16 @@
 import {describe,it,expect} from 'vitest';
 import {total,validation,tagTask,taskIssues,adjustLongDay,snapOption,ticketlessRows,applyTicketLinks,ideaNotes,markDone,completionIssues,aceTask,groupIssues,syncStatusNote,STATUS_NOTES,stillInProgress,autoMarkDone,autoSaveIssues} from './plan';
+describe('shift window',()=>{
+  const day=(start,end)=>[{date:'2026-09-23',tasks:[{description:'Work',start,end}]}];
+  it('accepts 08:45 and rejects 09:45 for the 9 am shift',()=>{
+    expect(validation(day('08:45','18:00'),[525,540])).toEqual([]);
+    expect(validation(day('09:45','19:00'),[525,540])).toEqual(['2026-09-23: Start between 08:45 and 09:00.']);
+  });
+  it('keeps the 10 am window by default',()=>{
+    expect(validation(day('08:45','18:00'))).toEqual(['2026-09-23: Start between 09:45 and 10:00.']);
+    expect(validation(day('09:45','19:00'))).toEqual([]);
+  });
+});
 describe('editable preview validation',()=>{
   const tasks=[{description:'Work',start:'09:45',end:'14:30'},{description:'More work',start:'14:30',end:'19:00'}];
   it('computes the displayed total',()=>expect(total(tasks)).toBe('09:15'));

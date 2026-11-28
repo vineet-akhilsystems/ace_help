@@ -1,6 +1,8 @@
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from backend.config import setting
+
 
 def today_ist() -> date:
     return datetime.now(ZoneInfo('Asia/Kolkata')).date()
@@ -29,6 +31,11 @@ def working_dates(start: date, end: date) -> list[date]:
             if is_working_day(start + timedelta(days=i))]
 
 
+def shift_window() -> tuple[int, int]:
+    # (earliest, latest) start in minutes: 08:45-09:00 on the 9 am shift, 09:45-10:00 otherwise.
+    return (525, 540) if setting('ACE_SHIFT', '10').strip() == '9' else (585, 600)
+
+
 def allocate(durations: list[int | None], target_minutes: int = 555) -> list[tuple[str, str]]:
     if not 1 <= len(durations) <= 40:
         raise ValueError('Provide between 1 and 40 tasks.')
@@ -48,7 +55,7 @@ def allocate(durations: list[int | None], target_minutes: int = 555) -> list[tup
                 extra = max(0, extra - 1)
     else:
         allocated[-1] += target - known
-    cursor = 585
+    cursor = shift_window()[0]
     rows = []
     for duration in allocated:
         rows.append((clock(cursor), clock(cursor + duration)))
@@ -123,7 +130,7 @@ def allocate_natural(durations: list[int | None], descriptions: list[str] | None
         allocated[idx] = b * 15
     if rem_minutes:
         allocated[missing_indices[-1]] += rem_minutes
-    cursor = 585
+    cursor = shift_window()[0]
     rows = []
     for d in allocated:
         rows.append((clock(cursor), clock(cursor + d)))
@@ -136,8 +143,9 @@ def validate_day(plan) -> None:
         raise ValueError('Workplace must be Home on Friday and Office otherwise.')
     cursor = minutes(plan.tasks[0].start)
     first = cursor
-    if not 585 <= first <= 600:
-        raise ValueError('The first task must start between 09:45 and 10:00.')
+    earliest, latest = shift_window()
+    if not earliest <= first <= latest:
+        raise ValueError(f'The first task must start between {clock(earliest)} and {clock(latest)}.')
     for task in plan.tasks:
         start, end = minutes(task.start), minutes(task.end)
         if start != cursor or end <= start:

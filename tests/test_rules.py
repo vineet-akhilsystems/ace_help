@@ -91,6 +91,31 @@ def test_fill_validation(changes):
     with pytest.raises(ValidationError): DayPlan.model_validate(payload)
 
 
+def shift9_plan(start='08:45', end='18:00'):
+    return DayPlan(date=date(2026, 9, 23), workplace='Office', totalHours='09:15',
+                   tasks=[Task(description='Updated documentation.', start=start, end=end)])
+
+
+def test_shift_9_starts_the_day_at_0845(monkeypatch):
+    monkeypatch.setenv('ACE_SHIFT', '9')
+    assert allocate([120, 180]) == [('08:45', '10:45'), ('10:45', '18:00')]
+    assert allocate_natural([None] * 3)[0][0] == '08:45'
+    shift9_plan()
+    with pytest.raises(ValidationError, match='between 08:45 and 09:00'):
+        shift9_plan('09:45', '19:00')
+
+
+def test_default_and_shift_10_keep_0945(monkeypatch):
+    monkeypatch.setenv('ACE_SHIFT', '10')
+    assert allocate([120, 180])[0][0] == '09:45'
+    with pytest.raises(ValidationError, match='between 09:45 and 10:00'):
+        shift9_plan()
+    monkeypatch.setenv('ACE_SHIFT', '10')
+    assert allocate([120, 180])[0][0] == '09:45'
+    monkeypatch.setenv('ACE_SHIFT', 'junk')
+    assert allocate([120, 180])[0][0] == '09:45'
+
+
 def test_placeholder_and_partial_existing_rows():
     assert parse_grid([['1'] + [''] * 8 + ['Edit', 'Remove']]) == []
     assert len(parse_grid([['1','Existing client'] + ['']*7 + ['Edit','Remove']])) == 1

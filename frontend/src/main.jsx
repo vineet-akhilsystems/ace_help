@@ -142,7 +142,9 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
     const timer = setInterval(check, 15000);
     return () => {active = false; clearInterval(timer);};
   }, [results, savedDays, busy]);
-  const issues = validation(plans);
+  const shift = health?.shift;
+  const toMinutes = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  const issues = validation(plans, shift ? [toMinutes(shift.earliest), toMinutes(shift.latest)] : undefined);
   const untagged = ticketlessRows(plans);
   const untaggedCount = untagged.reduce((n, d) => n + d.tasks.length, 0);
   const adjustableDays = plans.filter(p => adjustLongDay(p) !== p);
@@ -255,7 +257,7 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
         {modeSwitch}
       </div>
       <div className="rhythm-badge">
-        <span className="sun">↗</span> <strong>09:45 start</strong> <span>9h to under 9h 30m · Contiguous daily rhythm</span>
+        <span className="sun">↗</span> <strong>{shift?.start || '09:45'} start</strong> <span>9h to under 9h 30m · Contiguous daily rhythm</span>
       </div>
       <div className="steps-compact">
         <span className="active">01 <b>Describe</b></span>

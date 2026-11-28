@@ -30,6 +30,15 @@ describe('formFrom', () => {
   });
 });
 
+describe('shift', () => {
+  it('defaults to 10 and is sent in the payload', () => {
+    expect(formFrom({username: 'asha'}).shift).toBe('10');
+    expect(formFrom({username: 'asha', shift: '9'}).shift).toBe('9');
+    expect(settingsPayload(formFrom({username: 'asha', shift: '9'})).shift).toBe('9');
+    expect(settingsPayload(formFrom({username: 'asha'})).shift).toBe('10');
+  });
+});
+
 describe('autoSave', () => {
   it('is read into the form and sent in the payload', () => {
     const form = formFrom({username: 'asha', autoSave: true});

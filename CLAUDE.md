@@ -126,7 +126,7 @@ keep new logic there rather than in components.
   `employee_remark`), assignee `ACE_ASSIGNEE` (default `Vineet Kukreti`)
   ticked in Assign To. Before proposing a ticket for own work, check the user's assigned tickets.
 - Timesheet day rules (`app_rules.py`, mirrored in `plan.js`): working days Mon–Sat; workplace `Home` on Friday,
-  `Office` otherwise; first task starts 09:45–10:00; contiguous rows; total ≥ 9:00 and < 9:30; a tagged row's
+  `Office` otherwise; first task starts 09:45–10:00 (`ACE_SHIFT=10`, default) or 08:45–09:00 (`ACE_SHIFT=9`, the 9 am – 6 pm shift; `app_rules.shift_window`, Settings "Your shift"); contiguous rows; total ≥ 9:00 and < 9:30; a tagged row's
   description starts with `[ASPL-NNNNNN] `; descriptions ≤ 500 chars with no file names, paths or commit hashes.
 - Everything written into ACE (timesheet rows, ticket descriptions, remarks) is the user's record of work, written
   **gently and modestly** — a plain "I fixed …, then I checked …": specific about what and where, but no praise,

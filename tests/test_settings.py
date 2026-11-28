@@ -106,6 +106,26 @@ def test_autosave_switch_is_saved_and_read_back(env, tmp_path):
     assert saved['ACE_TIMESHEET_AUTOSAVE'] == '0'
 
 
+def test_shift_is_saved_only_when_sent(env, tmp_path):
+    saved = {}
+    app_settings.save_settings(update(tmp_path, shift='9'), save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_SHIFT'] == '9'
+    saved.clear()
+    app_settings.save_settings(update(tmp_path, shift='10'), save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_SHIFT'] == '10'
+    saved.clear()
+    app_settings.save_settings(update(tmp_path), save=lambda k, v: saved.update({k: v}))
+    assert 'ACE_SHIFT' not in saved
+    with pytest.raises(ValueError):
+        update(tmp_path, shift='11')
+
+
+def test_read_settings_reports_shift(env):
+    assert app_settings.read_settings()['shift'] == '10'
+    env['ACE_SHIFT'] = '9'
+    assert app_settings.read_settings()['shift'] == '9'
+
+
 def test_read_settings_reports_autosave(env, monkeypatch):
     monkeypatch.setattr(app_settings, 'timesheet_autosave', lambda: True)
     assert app_settings.read_settings()['autoSave'] is True

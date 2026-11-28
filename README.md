@@ -21,14 +21,19 @@ from your real work, then fills them in a Chrome window you can watch.
 
 ### For a colleague (non-technical)
 
-1. Send them `setup\Install ACE Assistant.cmd` (zip it if email blocks `.cmd` files).
-2. They double-click it once. It:
+1. Send them `setup\ACE Assistant Setup.exe` (a normal installer with an uninstall entry in Windows Apps), or the
+   smaller `setup\Install ACE Assistant.cmd` (zip either if email blocks it). Windows shows "Windows protected your PC"
+   once because the file is not signed: **More info → Run anyway**.
+2. They run it once. It:
    - installs Git, Python 3.11, Node.js and Chrome where missing (via `winget`),
    - downloads the app to `%USERPROFILE%\ace_portal_automation` and builds it,
    - adds an **ACE Assistant** shortcut to the desktop and Start menu,
    - opens the app on **Settings**.
-3. On Settings they enter their ACE login and their name as it appears in ACE, tick what the app may look at, pick
-   folders or drives, and choose an AI helper.
+3. On Settings they enter their ACE login and their name as it appears in ACE, pick their shift (9 am – 6 pm or
+   10 am – 7 pm), tick what the app may look at, pick folders or drives, and choose an AI helper.
+
+`setup\ace-assistant.iss` builds the `.exe` (Inno Setup 6: `ISCC.exe setup\ace-assistant.iss`). The `.exe` only starts
+the install; app code updates arrive from GitHub by themselves, so rebuild it only when the install steps change.
 
 The shortcut starts the app with no console window. A small "Starting ACE Assistant…" window shows while it updates,
 then the app opens in the browser. An icon by the clock offers **Open ACE Assistant** and **Quit** — closing the

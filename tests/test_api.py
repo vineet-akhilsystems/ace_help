@@ -22,6 +22,14 @@ def test_local_only_requests(monkeypatch):
         assert client.get('/health').json()['saveEnabled'] is False
 
 
+def test_health_reports_the_shift_window(monkeypatch):
+    with TestClient(app) as client:
+        monkeypatch.setenv('ACE_SHIFT', '10')
+        assert client.get('/health').json()['shift'] == {'start': '09:45', 'earliest': '09:45', 'latest': '10:00'}
+        monkeypatch.setenv('ACE_SHIFT', '9')
+        assert client.get('/health').json()['shift'] == {'start': '08:45', 'earliest': '08:45', 'latest': '09:00'}
+
+
 class FakeLock:
     def __init__(self, held=False):
         self.held = held

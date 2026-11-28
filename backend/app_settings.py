@@ -5,6 +5,7 @@ Passwords and keys are write-only: the tab learns only whether one is saved.
 """
 import string
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 
@@ -43,6 +44,7 @@ class SettingsUpdate(StrictModel):
     agent: str = ''
     speechKey: str = Field(default='', max_length=200)  # empty keeps the saved one
     autoSave: bool = False
+    shift: Literal['9', '10'] | None = None  # omitted by an old page: the saved shift stays
 
 
 def drives() -> list[str]:
@@ -72,6 +74,7 @@ def read_settings() -> dict:
         'agent': setting('AGENT_DEFAULT', 'antigravity'),
         'agents': agent_runner.available_agents(),
         'autoSave': timesheet_autosave(),
+        'shift': '9' if setting('ACE_SHIFT', '10').strip() == '9' else '10',
         'speechKeySaved': bool(setting('SARVAM_API_KEY')),
         'configured': bool(username and setting('ACE_PASSWORD', legacy='PASSWORD') and name),
     }
@@ -109,7 +112,9 @@ def save_settings(update: SettingsUpdate, save=save_setting) -> dict:
     save('AGENT_SCAN_ROOT', ';'.join(folders))
     if update.agent:
         save('AGENT_DEFAULT', update.agent)
-    save('ACE_TIMESHEET_AUTOSAVE', '1' if update.autoSave else '0')
+    if update.shift is not None:
+        save('ACE_SHIFT', update.shift)
+    save('ACE_TIMESHEET_AUTOSAVE', '1'if update.autoSave else '0')
     if update.speechKey:
         save('SARVAM_API_KEY', update.speechKey)
     if login_changed:

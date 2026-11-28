@@ -107,6 +107,11 @@ export function Settings({modeSwitch, onSaved}) {
 
       <section className="panel dash-summary">
         <h3>Timesheet</h3>
+        <p className="dash-muted"><b>Your shift</b></p>
+        {[['9', '9 am – 6 pm'], ['10', '10 am – 7 pm']].map(([value, label]) => <label key={value} className="check">
+          <input type="radio" name="shift" checked={form.shift === value} onChange={() => set({shift: value})}/>{label}
+        </label>)}
+        <small>Your timesheet starts 15 minutes before your shift: 08:45 or 09:45.</small>
         <label className="check settings-source">
           <input type="checkbox" checked={!!form.autoSave} onChange={e => set({autoSave: e.target.checked})}/>
           <span><b>Save timesheets in ACE automatically</b><br/><small>After Fill has checked every row, the app clicks Save in ACE and checks the saved rows. Off: you click Save in ACE yourself.</small></span>

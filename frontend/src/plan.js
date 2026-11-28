@@ -22,13 +22,14 @@ export function adjustLongDay(plan) {
     : task);
   return {...plan, tasks:updated, totalHours:total(updated)};
 }
-export function validation(plans) {
+const clockText = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+export function validation(plans, window = [585, 600]) {
   const issues = [];
   for (const p of plans) {
     const fail = msg => issues.push(`${p.date}: ${msg}`);
     if (!p.tasks.length) { fail('Add at least one task.'); continue; }
     let end = minute(p.tasks[0].start);
-    if (!(end >= 585 && end <= 600)) fail('Start between 09:45 and 10:00.');
+    if (!(end >= window[0] && end <= window[1])) fail(`Start between ${clockText(window[0])} and ${clockText(window[1])}.`);
     for (const t of p.tasks) {
       if (!t.description.trim() || t.description.length > 500) fail('Each description needs 1–500 characters.');
       if (t.ticket && !t.description.startsWith(`[${t.ticket}] `)) fail('The selected ticket must prefix its description.');

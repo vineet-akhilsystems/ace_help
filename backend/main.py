@@ -32,7 +32,7 @@ from backend.assign_rules import (SETTINGS_FILE as ASSIGN_SETTINGS_FILE, AssignS
 from backend.services.excel_online import ExcelOnline
 from backend import app_settings
 from backend.config import ROOT, RUNTIME, save_setting, setting, timesheet_autosave
-from backend.app_rules import is_working_day, today_ist, working_dates
+from backend.app_rules import clock as clock_text, is_working_day, shift_window, today_ist, working_dates
 from backend.app_models import DayPlan
 from backend.services.ticket_ideas import find_ticket_ideas
 from backend.services.providers import ProviderError, transcribe
@@ -168,8 +168,9 @@ def app_busy() -> bool:
 
 @app.get('/health')
 async def health():
+    lo, hi = shift_window()
     return {'status': 'ok', 'today': today_ist().isoformat(), 'saveEnabled': timesheet_autosave(),
-            'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}, 'busy': app_busy()}
+            'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}, 'busy': app_busy(), 'shift': {'start': clock_text(lo), 'earliest': clock_text(lo), 'latest': clock_text(hi)}}
 
 
 @app.get('/settings')
