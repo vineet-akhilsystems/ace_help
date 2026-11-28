@@ -1551,3 +1551,9 @@ a.button-link { display: inline-block; text-decoration: none; border-radius: 8px
   background: #fff3f0; color: #9b3d29; border: 1px solid #f1d2c9; box-shadow: 0 6px 20px rgba(24, 48, 31, .10);
   animation: fade-in var(--t-med) ease both; }
 input[type=radio], input[type=checkbox] { accent-color: var(--green); }
+
+/* Version (layout.jsx TopBar, help.jsx, welcome.jsx) */
+.version-chip { margin-left: 4px; padding: 2px 8px; border-radius: 99px; background: #f2f4ef; color: var(--muted);
+  font-size: 12px; font-weight: 500; letter-spacing: 0; cursor: default; }
+.help-version, .welcome-version { margin: 16px 0 0; font-size: 12px; color: var(--muted); }
+.welcome-version { margin: 0; text-align: right; }

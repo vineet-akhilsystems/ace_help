@@ -6,7 +6,7 @@ import {AiTools} from './ai-tools';
 const STEPS = ['Sign in to ACE', 'Your timesheet', 'AI helper', 'Tabs'];
 
 // First run: three short steps instead of the whole Settings page. Everything stays changeable in Settings.
-export function Welcome({onDone}) {
+export function Welcome({onDone, version = ''}) {
   const [settings, setSettings] = useState(null);
   const [form, setForm] = useState(null);
   const [step, setStep] = useState(0);
@@ -155,6 +155,7 @@ export function Welcome({onDone}) {
       </section>}
 
       {error && <div role="alert" className="error">{error}</div>}
+      {version && <p className="welcome-version">ACE Assistant {version}</p>}
     </div>
   </div>;
 }

@@ -71,6 +71,10 @@ try {
                 if (-not $dirty -and $branch -eq 'main') { Invoke-Git -C $dest merge --ff-only origin/main }
                 else { Write-Host 'The app folder has local changes or another branch; keeping it as it is.' }
             }
+            # The version Setup's last page names: 1.<commits on main> and the date of that code (as the app shows it).
+            $count = (Invoke-Native git -C $dest rev-list --count HEAD | Select-Object -Last 1).Trim()
+            $when = (Invoke-Native git -C $dest log -1 --format=%cd --date=format:'%d %b %Y' | Select-Object -Last 1).Trim()
+            Set-Content -Path (Join-Path $state 'version.txt') -Value "1.$count ($when)" -Encoding ASCII
         }
         default {
             Invoke-Native powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dest 'install.ps1') -Step $Step | Out-Null

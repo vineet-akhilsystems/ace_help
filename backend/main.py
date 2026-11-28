@@ -224,17 +224,23 @@ async def settings_test_login():
 _version = None
 
 
+def version_info(log_line: str, count: str) -> dict:
+    """{number, date, commit, note} from `git log -1 --format=%h%x09%cs%x09%s` and `git rev-list --count HEAD`.
+    number is 1.<commits on main>: it goes up with every push and matches what Setup's last page shows."""
+    commit, day, subject = log_line.split('\t', 2)
+    subject = re.sub(r'^\w+(\([^)]*\))?!?:\s*', '', subject)
+    return {'number': f'1.{int(count)}', 'date': day, 'commit': commit, 'note': subject[:1].upper() + subject[1:]}
+
+
 def app_version() -> dict | None:
-    """The running code's commit and a plain one-line note of what it changed, for the "Updated" note."""
+    """The running code's version and a plain one-line note of what it changed (Help, top bar, "Updated" note)."""
     global _version
     if _version is None:
         try:
             import subprocess
-            out = subprocess.run(['git', 'log', '-1', '--format=%h%x09%s'], cwd=ROOT, capture_output=True,
-                                 text=True, timeout=5, **NO_WINDOW).stdout.strip()
-            commit, subject = out.split('\t', 1)
-            subject = re.sub(r'^\w+(\([^)]*\))?!?:\s*', '', subject)
-            _version = {'commit': commit, 'note': subject[:1].upper() + subject[1:]}
+            git = lambda *args: subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True, timeout=5,
+                                               **NO_WINDOW).stdout.strip()
+            _version = version_info(git('log', '-1', '--format=%h%x09%cs%x09%s'), git('rev-list', '--count', 'HEAD'))
         except Exception:
             _version = {}
     return _version or None

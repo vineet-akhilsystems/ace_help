@@ -227,7 +227,13 @@ def test_test_login_reports_plainly(monkeypatch):
 def test_health_says_which_version_runs():
     with TestClient(main.app) as client:
         version = client.get('/health').json()['version']
-    assert version is None or (version['commit'] and not version['note'].lower().startswith('feat'))
+    assert version is None or (version['commit'] and version['number'].startswith('1.')
+                               and not version['note'].lower().startswith('feat'))
+
+
+def test_version_number_goes_up_with_every_commit():
+    info = main.version_info(chr(9).join(['a4f0436', '2026-11-28', 'feat(install): guided setup']), '58')
+    assert info == {'number': '1.58', 'date': '2026-11-28', 'commit': 'a4f0436', 'note': 'Guided setup'}
 
 
 def test_a_new_pc_starts_with_the_everyday_folders(env, tmp_path, monkeypatch):

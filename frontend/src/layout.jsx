@@ -1,16 +1,19 @@
 import React from 'react';
 import {HelpButton} from './help';
+import {versionLine} from './settings';
 
 // The same top bar on every tab: brand, tabs, Help, and whose ACE account the app uses (design: Header).
-export function TopBar({tabs, mode, onMode, account}) {
+export function TopBar({tabs, mode, onMode, account, version}) {
   return <header className="topbar">
     <div className="brand-group">
-      <span className="brand"><span className="logo">a.</span> ACE <span className="brand-sub">Assistant</span></span>
+      <span className="brand"><span className="logo">a.</span> ACE <span className="brand-sub">Assistant</span>
+        {version?.number && <span className="version-chip" title={versionLine(version) + ' · updates itself'}>v{version.number}</span>}
+      </span>
       <div className="switch mode-switch" role="tablist" aria-label="Workspace">
         {tabs.map(([key, label]) => <button key={key} role="tab" aria-selected={mode === key}
           className={mode === key ? 'selected' : ''} onClick={() => onMode(key)}>{label}</button>)}
       </div>
-      <HelpButton/>
+      <HelpButton version={versionLine(version)}/>
     </div>
     {account && <span className="account-chip" title="The ACE account this app uses (change it in Settings)">
       <i/><b>ACE account</b> {account}</span>}

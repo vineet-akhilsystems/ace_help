@@ -41,7 +41,7 @@ Source: "..\assets\ace.ico"; DestDir: "{#State}"
 
 [Run]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step git"; StatusMsg: "Step 1 of 6: Checking for Git, and installing it if needed..."; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step download"; StatusMsg: "Step 2 of 6: Downloading the latest ACE Assistant..."; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step download"; StatusMsg: "Step 2 of 6: Downloading the latest ACE Assistant..."; Flags: runhidden waituntilterminated; AfterInstall: ShowVersion
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step prereqs"; StatusMsg: "Step 3 of 6: Installing Python, Node.js and Google Chrome if they are missing (can take 5 to 10 minutes)..."; Flags: runhidden waituntilterminated
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step build"; StatusMsg: "Step 4 of 6: Preparing the app (about 3 minutes)..."; Flags: runhidden waituntilterminated
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step agents"; StatusMsg: "Step 5 of 6: Connecting the AI helpers already on this computer..."; Flags: runhidden waituntilterminated
@@ -90,6 +90,15 @@ begin
   end;
 end;
 
+{ After the download: name the version being installed under the step text for the rest of Setup. }
+procedure ShowVersion();
+var
+  Version: AnsiString;
+begin
+  if LoadStringFromFile(ExpandConstant('{#State}\version.txt'), Version) then
+    WizardForm.FilenameLabel.Caption := 'ACE Assistant ' + Trim(String(Version));
+end;
+
 function SetupSucceeded(): Boolean;
 begin
   Result := not FileExists(ErrorFile());
@@ -102,6 +111,7 @@ begin
   if CurStep = ssInstall then
   begin
     DeleteFile(ErrorFile());  { a message from an earlier, failed run }
+    DeleteFile(ExpandConstant('{#State}\version.txt'));
     { The steps take minutes and report no percentage: keep the bar moving so it is clear Setup is working. }
     WizardForm.ProgressGauge.Style := npbstMarquee;
   end;
@@ -118,14 +128,18 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 var
-  Message: AnsiString;
+  Message, Version: AnsiString;
 begin
   if (CurPageID = wpFinished) and not SetupSucceeded() then
   begin
     LoadStringFromFile(ErrorFile(), Message);
     WizardForm.FinishedHeadingLabel.Caption := 'Setup did not finish';
     WizardForm.FinishedLabel.Caption := String(Message);
-  end;
+  end
+  else if (CurPageID = wpFinished) and LoadStringFromFile(ExpandConstant('{#State}\version.txt'), Version) then
+    { The app version Setup just installed (written by the download step), as the app's own Help shows it. }
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+      'Installed version: ' + Trim(String(Version)) + '. It updates itself from now on.';
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

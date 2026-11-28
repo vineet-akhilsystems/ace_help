@@ -15,7 +15,7 @@ const GOOD_TO_KNOW = [
 ];
 
 // "How to use" next to the tabs: the daily routine in five steps.
-export function HelpButton() {
+export function HelpButton({version = ''}) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -35,6 +35,7 @@ export function HelpButton() {
         <ol className="help-steps">{DAILY.map(([title, text]) => <li key={title}><b>{title}</b> {text}</li>)}</ol>
         <h3>Good to know</h3>
         <ul>{GOOD_TO_KNOW.map(text => <li key={text}>{text}</li>)}</ul>
+        {version && <p className="help-version">ACE Assistant {version}</p>}
       </div>
     </div>}
   </>;

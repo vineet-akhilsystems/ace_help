@@ -11,7 +11,7 @@ import {Settings} from './settings.jsx';
 import {AceActivity} from './ace-activity';
 import {Welcome} from './welcome';
 import {PageHeader, Stepper, TopBar} from './layout';
-import {updateNote, visibleModes} from './settings';
+import {updateNote, versionLine, visibleModes} from './settings';
 import './style.css';
 
 function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
@@ -617,6 +617,7 @@ function Root() {
   const [settingsAt, setSettingsAt] = useState(0);
   const [setup, setSetup] = useState(null);  // {configured, hiddenTabs} from /settings
   const [updated, setUpdated] = useState(null);
+  const [version, setVersion] = useState(null);  // {number, date, commit, note} from /health
   const [online, setOnline] = useState(navigator.onLine);
   // ACE and the AI helpers need the internet: say so as soon as Windows reports the connection gone.
   useEffect(() => {
@@ -632,13 +633,15 @@ function Root() {
       let seen = null;
       try { seen = localStorage.getItem('ace-seen-version'); localStorage.setItem('ace-seen-version', h.version?.commit || ''); } catch { /* private window */ }
       setUpdated(updateNote(h.version, seen));
+      setVersion(h.version || null);
     }).catch(() => {});
   }, []);
   if (!setup) return <div className="boot" aria-label="Loading ACE Assistant"><span className="logo">a.</span></div>;
-  if (!setup.configured) return <Welcome onDone={s => {setSetup(s); setMode('dashboard'); setSettingsAt(Date.now());}}/>;
+  if (!setup.configured) return <Welcome version={versionLine(version)} onDone={s => {setSetup(s); setMode('dashboard'); setSettingsAt(Date.now());}}/>;
   // All screens stay mounted so switching never discards a plan or an open fill.
   // The shared top bar; each tab renders it first, then its own PageHeader.
-  const modeSwitch = <TopBar tabs={visibleModes(MODES, setup.hiddenTabs, mode)} mode={mode} onMode={setMode} account={setup.name}/>;
+  const modeSwitch = <TopBar tabs={visibleModes(MODES, setup.hiddenTabs, mode)} mode={mode} onMode={setMode} account={setup.name}
+    version={version}/>;
   const fillDay = date => {setJump({date, at: Date.now()}); setMode('timesheet');};
   const draftIdeas = notes => {setIdeaNotes({notes, at: Date.now()}); setMode('tasks');};
   const createTickets = rows => {setTicketJob({rows, at: Date.now()}); setMode('tasks');};

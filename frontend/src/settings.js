@@ -54,7 +54,16 @@ export function visibleModes(modes, hidden = [], current = '') {
 // The "updated" note to show once after an update: null on the first run and when this version was already seen.
 export function updateNote(version, seenCommit) {
   if (!version?.commit || !seenCommit || seenCommit === version.commit) return null;
-  return version.note || 'A new version is running.';
+  const now = version.number ? `Now version ${version.number}. ` : '';
+  return now + (version.note || 'A new version is running.');
+}
+
+// "Version 1.58 · 28 Nov 2026 · a4f0436" for Help, the welcome and the top bar's tooltip ('' while unknown).
+export function versionLine(version) {
+  if (!version?.number) return '';
+  const day = version.date ? new Date(version.date + 'T12:00:00').toLocaleDateString('en-GB',
+    {day: 'numeric', month: 'short', year: 'numeric'}) : '';
+  return ['Version ' + version.number, day, version.commit].filter(Boolean).join(' · ');
 }
 
 // The status chip of one AI helper: what the person sees next to its name.

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {OPTIONAL_TABS, aiChip, formFrom, settingsPayload, settingsProblems, toggleFolder, updateNote, visibleModes} from './settings';
+import {OPTIONAL_TABS, aiChip, formFrom, settingsPayload, settingsProblems, toggleFolder, updateNote, versionLine, visibleModes} from './settings';
 
 describe('toggleFolder', () => {
   it('adds at the end and removes regardless of case or trailing slash', () => {
@@ -83,6 +83,7 @@ describe('updateNote', () => {
     expect(updateNote(version, null)).toBeNull();  // first run: nothing to announce
     expect(updateNote(version, 'b11ad57')).toBeNull();
     expect(updateNote(version, '7227f73')).toBe('Implement ACE job tracking');
+    expect(updateNote({...version, number: '1.33'}, '7227f73')).toBe('Now version 1.33. Implement ACE job tracking');
     expect(updateNote(null, '7227f73')).toBeNull();
   });
 });
@@ -96,5 +97,12 @@ describe('aiChip', () => {
     expect(aiChip(tool, {state: 'signin'}).text).toBe('Not signed in');
     expect(aiChip(tool, {state: 'offline'}).text).toBe('No internet');
     expect(aiChip(tool, {state: 'ready'}, 'test').text).toBe('Testing…');
+  });
+});
+
+describe('versionLine', () => {
+  it('names the number, the date of the code and the commit', () => {
+    expect(versionLine({number: '1.58', date: '2026-11-28', commit: 'a4f0436'})).toBe('Version 1.58 · 28 Nov 2026 · a4f0436');
+    expect(versionLine(null)).toBe('');
   });
 });

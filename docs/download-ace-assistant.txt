@@ -1,0 +1,25 @@
+ACE Assistant - download and install
+====================================
+
+1. Download the installer (ACE Assistant Setup.exe):
+
+   https://github.com/vineet-akhilsystems/ace_help/raw/main/setup/ACE%20Assistant%20Setup.exe
+
+2. Double-click "ACE Assistant Setup.exe".
+   - If Windows says "Windows protected your PC", click "More info", then "Run anyway".
+   - Keep the internet on. The first install takes 5 to 15 minutes.
+   - If Windows asks for permission to install Python, Node.js or Google Chrome, click Yes.
+
+3. When Setup finishes, ACE Assistant opens in your browser. The welcome has four short steps:
+   - Sign in with your ACE user name and password (the app checks them).
+   - Your timesheet: your shift, Client and Module.
+   - AI helper: Claude Code, Codex or Antigravity (all three recommended). Use Install, Sign in
+     with your own account, then Test.
+   - Choose the tabs you need.
+
+4. Next time, open "ACE Assistant" from the desktop icon or the Start menu.
+   The app updates itself; your login and settings stay on your computer.
+
+If Setup stops with a message, run it again. If it stops again, send this file to the person who
+gave you the link:
+   %LOCALAPPDATA%\ACE Assistant Setup\install.log
