@@ -51,12 +51,15 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
   const pendingDraft = useRef(null);
   useEffect(() => {
     api('/health').then(h => {setHealth(h); setDate(h.today); setToDate(h.today);}).catch(e => setError(e.message));
+  }, []);
+  // The AI helpers here (again after Settings, where one may have been installed or picked first).
+  useEffect(() => {
     api('/agent/agents').then(list => {
       const usable = list.filter(a => a.installed && a.verified);
       setAgents(usable);
-      setAgent(current => usable.some(a => a.id === current) ? current : usable[0]?.id || '');
+      setAgent(current => (settingsAt ? usable[0]?.id : usable.some(a => a.id === current) ? current : usable[0]?.id) || '');
     }).catch(() => setAgents([]));
-  }, []);
+  }, [settingsAt]);
   // Settings were saved (e.g. auto-save switched on or off): read /health again so the Fill button matches.
   useEffect(() => {
     if (settingsAt) api('/health').then(setHealth).catch(e => setError(e.message));
@@ -614,6 +617,13 @@ function Root() {
   const [settingsAt, setSettingsAt] = useState(0);
   const [setup, setSetup] = useState(null);  // {configured, hiddenTabs} from /settings
   const [updated, setUpdated] = useState(null);
+  const [online, setOnline] = useState(navigator.onLine);
+  // ACE and the AI helpers need the internet: say so as soon as Windows reports the connection gone.
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
   // A new user (no ACE login or name saved yet) gets the three-step welcome instead of the tabs.
   useEffect(() => { api('/settings').then(setSetup).catch(() => setSetup({configured: true, hiddenTabs: []})); }, []);
   // After the app updated itself, say so once.
@@ -641,6 +651,9 @@ function Root() {
     <div hidden={mode!=='assign'}><TicketAssign modeSwitch={modeSwitch}/></div>
     <div hidden={mode!=='settings'}><Settings modeSwitch={modeSwitch} onSaved={s => {setSetup(s); setSettingsAt(Date.now());}}/></div>
     <AceActivity/>
+    {!online && <div role="alert" className="offline-note">
+      <b>You're offline.</b> ACE and the AI helpers need the internet. Your work here is kept; try again when you're connected.
+    </div>}
     {updated && <div role="status" className="update-note">
       <span><b>ACE Assistant was updated.</b> {updated}</span>
       <button className="ghost" onClick={() => setUpdated(null)}>OK</button>

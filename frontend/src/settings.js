@@ -56,3 +56,14 @@ export function updateNote(version, seenCommit) {
   if (!version?.commit || !seenCommit || seenCommit === version.commit) return null;
   return version.note || 'A new version is running.';
 }
+
+// The status chip of one AI helper: what the person sees next to its name.
+export function aiChip(tool, result, working) {
+  if (working === 'install') return {text: 'Installing…', tone: 'busy'};
+  if (working === 'test') return {text: 'Testing…', tone: 'busy'};
+  if (!tool.installed) return {text: 'Not installed', tone: 'off'};
+  const states = {ready: ['Working', 'ok'], signin: ['Not signed in', 'warn'], offline: ['No internet', 'bad'],
+    limit: ['Plan limit reached', 'warn'], error: ['Not working', 'bad'], missing: ['Not installed', 'off']};
+  const [text, tone] = states[result?.state] || ['Installed · not tested', 'off'];
+  return {text, tone};
+}

@@ -67,32 +67,42 @@ def _structured(stdout: str) -> dict:
     raise ValueError('no structured output')
 
 
+def agent_exe(agent: str) -> str | None:
+    """The installed CLI for an agent, or None."""
+    exe = {'antigravity': setting('ANTIGRAVITY_CMD', 'agy'), 'claude': 'claude', 'codex': 'codex'}.get(agent)
+    return shutil.which(exe) if exe else None
+
+
+def agent_command(agent: str, cmd: str, prompt: str, schema: dict, folder: str) -> tuple[list[str], str | None]:
+    """(arguments, stdin) for a JSON-only run with no tools; writes the schema into folder (answer.json for codex)."""
+    schema_file, answer_file = os.path.join(folder, 'schema.json'), os.path.join(folder, 'answer.json')
+    with open(schema_file, 'w', encoding='utf-8') as f:
+        json.dump(strict_schema(schema) if agent == 'codex' else schema, f, ensure_ascii=False)
+    if agent == 'antigravity':
+        args = [cmd, '-p', prompt, '--output-format', 'json', '--json-schema', schema_file,
+                '--disable-slash-commands', '--effort', setting('ANTIGRAVITY_EFFORT', 'low')]
+        if setting('ANTIGRAVITY_MODEL'):
+            args += ['--model', setting('ANTIGRAVITY_MODEL')]
+        return args, None
+    if agent == 'claude':
+        return [cmd, '-p', '--output-format', 'json', '--json-schema', json.dumps(schema),
+                '--tools', '', '--strict-mcp-config', '--no-session-persistence'], prompt
+    # codex is a .cmd shim that mangles multi-line arguments, so the prompt goes through stdin.
+    return [cmd, 'exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only',
+            '--disable', 'shell_tool', '-c', 'approval_policy="never"', '-C', folder,
+            '--output-schema', schema_file, '-o', answer_file, '-'], prompt
+
+
 def _run_agent_sync(agent: str, prompt: str, schema: dict) -> dict:
     """Asks a local coding agent for JSON only: no tools, no files, nothing written."""
     label = LABELS.get(agent)
-    exe = {'antigravity': setting('ANTIGRAVITY_CMD', 'agy'), 'claude': 'claude', 'codex': 'codex'}.get(agent)
-    cmd = shutil.which(exe) if exe else None
+    cmd = agent_exe(agent)
     if not cmd:
         raise ProviderError(f'{label or agent} is not installed or not on PATH. Pick another agent.')
     folder = tempfile.mkdtemp(prefix='ace-agent-')
-    schema_file, answer_file = os.path.join(folder, 'schema.json'), os.path.join(folder, 'answer.json')
-    stdin = None
+    answer_file = os.path.join(folder, 'answer.json')
     try:
-        with open(schema_file, 'w', encoding='utf-8') as f:
-            json.dump(strict_schema(schema) if agent == 'codex' else schema, f, ensure_ascii=False)
-        if agent == 'antigravity':
-            args = [cmd, '-p', prompt, '--output-format', 'json', '--json-schema', schema_file,
-                    '--disable-slash-commands', '--effort', setting('ANTIGRAVITY_EFFORT', 'low')]
-            if setting('ANTIGRAVITY_MODEL'):
-                args += ['--model', setting('ANTIGRAVITY_MODEL')]
-        elif agent == 'claude':
-            args, stdin = [cmd, '-p', '--output-format', 'json', '--json-schema', json.dumps(schema),
-                           '--tools', '', '--strict-mcp-config', '--no-session-persistence'], prompt
-        else:
-            # codex is a .cmd shim that mangles multi-line arguments, so the prompt goes through stdin.
-            args, stdin = [cmd, 'exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only',
-                           '--disable', 'shell_tool', '-c', 'approval_policy="never"', '-C', folder,
-                           '--output-schema', schema_file, '-o', answer_file, '-'], prompt
+        args, stdin = agent_command(agent, cmd, prompt, schema, folder)
         res = subprocess.run(args, input=stdin, capture_output=True, text=True, encoding='utf-8', errors='replace',
                              timeout=float(setting('AGENT_TIMEOUT_SECONDS', '1800')), check=False, cwd=folder,
                              **NO_WINDOW)

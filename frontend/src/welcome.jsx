@@ -1,8 +1,9 @@
 import React, {useEffect, useState} from 'react';
 import {api} from './api';
 import {OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems} from './settings';
+import {AiTools} from './ai-tools';
 
-const STEPS = ['Sign in to ACE', 'Your timesheet', 'AI helper and tabs'];
+const STEPS = ['Sign in to ACE', 'Your timesheet', 'AI helper', 'Tabs'];
 
 // First run: three short steps instead of the whole Settings page. Everything stays changeable in Settings.
 export function Welcome({onDone}) {
@@ -27,7 +28,6 @@ export function Welcome({onDone}) {
   const set = patch => { setForm(f => ({...f, ...patch})); setError(''); };
   const loginProblems = settingsProblems(form, settings.passwordSaved).filter(p => !p.includes('client') && !p.includes('module'));
   const timesheetProblems = settingsProblems(form, settings.passwordSaved).filter(p => p.includes('client') || p.includes('module'));
-  const agents = settings.agents.filter(a => a.installed);
 
   async function save() {
     const body = await api('/settings', settingsPayload(form));
@@ -69,7 +69,7 @@ export function Welcome({onDone}) {
       <div className="welcome-head">
         <span className="brand"><span className="logo">a.</span> ACE Assistant</span>
         <h1>Welcome! Let's set you up</h1>
-        <p className="dash-muted">Three short steps. Your login and choices stay on this computer only, and you can
+        <p className="dash-muted">Four short steps. Your login and choices stay on this computer only, and you can
           change them later in Settings.</p>
         <ol className="welcome-steps">
           {STEPS.map((label, i) => <li key={label} className={i === step ? 'current' : i < step ? 'done' : ''}>
@@ -125,15 +125,14 @@ export function Welcome({onDone}) {
       </section>}
 
       {step === 2 && <section>
-        <p><b>AI helper</b></p>
-        {agents.length ? <>
-          <p className="dash-muted">Found on this computer. It reads your day and writes the timesheet draft for you to check.</p>
-          {agents.map(a => <label key={a.id} className="check">
-            <input type="radio" name="welcome-agent" checked={form.agent === a.id} onChange={() => set({agent: a.id})}/>{a.label}
-          </label>)}
-        </> : <p className="warning">No AI helper was found on this computer. That's fine: you can type or speak
-          what you did, and the app turns it into timesheet rows. To have it drafted for you, ask IT to install
-          Claude Code or Codex, then reopen ACE Assistant.</p>}
+        <AiTools value={form.agent} onChange={agent => set({agent})} autoTest/>
+        <div className="welcome-actions">
+          <button className="ghost" disabled={!!busy} onClick={() => setStep(1)}>Back</button>
+          <button className="primary" disabled={!!busy} onClick={() => next()}>{busy || 'Next'}</button>
+        </div>
+      </section>}
+
+      {step === 3 && <section>
         <p><b>Which tabs do you need?</b></p>
         <p className="dash-muted">Dashboard, Timesheet and Settings are always shown. Untick the tabs you don't use.</p>
         {OPTIONAL_TABS.map(([key, label, help]) => <label key={key} className="check settings-source">
@@ -145,7 +144,7 @@ export function Welcome({onDone}) {
           <span><b>Remind me when a day isn't filled</b><br/><small>Once a day, an hour into your shift, a message by the clock says if your last working day is missing in ACE. Only when ACE Assistant was started from its shortcut.</small></span>
         </label>
         <div className="welcome-actions">
-          <button className="ghost" disabled={!!busy} onClick={() => setStep(1)}>Back</button>
+          <button className="ghost" disabled={!!busy} onClick={() => setStep(2)}>Back</button>
           <button className="primary" disabled={!!busy} onClick={() => next(true)}>{busy || 'Finish and open my dashboard'}</button>
         </div>
       </section>}

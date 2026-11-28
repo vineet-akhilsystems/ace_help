@@ -1,23 +1,24 @@
 ; ACE Assistant Setup.exe — build with: "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" setup\ace-assistant.iss
-; A small starter: it runs "Install ACE Assistant.cmd", which downloads the app from GitHub (branch main) into
-; %USERPROFILE%\ace_portal_automation and runs install.ps1 (Python, Node.js, Chrome, build, desktop icon, hourly
-; update task). The app then updates itself from GitHub, so this .exe only needs rebuilding when the install steps
-; change, never for app code changes.
+; Checks the internet first, then runs setup\run-step.ps1 once per step (Git, download the latest app from GitHub into
+; %USERPROFILE%\ace_portal_automation, Python/Node.js/Chrome, build, AI helpers, shortcuts), showing each step's name.
+; The app's own steps come from install.ps1 in the downloaded app and the app updates itself from GitHub, so this
+; .exe only needs rebuilding when Setup itself changes, never for app code changes.
 
 #define AppName "ACE Assistant"
 #define AppDir "{%USERPROFILE}\ace_portal_automation"
+#define State "{localappdata}\ACE Assistant Setup"
 
 [Setup]
 AppId={{7C2B6E3A-4D1F-4B8E-9A61-ACE0A55157A7}
 AppName={#AppName}
-AppVersion=1.0
+AppVersion=2.0
 AppPublisher=Akhil Systems
 AppComments=Drafts and fills your ACE timesheet and tickets from your work. Updates itself.
-; The app folder is a git clone made by the installer script, so Inno Setup must not create or own it.
+; The app folder is a git clone made by the setup steps, so Inno Setup must not create or own it.
 CreateAppDir=no
-UninstallFilesDir={localappdata}\ACE Assistant Setup
+UninstallFilesDir={#State}
 UninstallDisplayName={#AppName}
-UninstallDisplayIcon={localappdata}\ACE Assistant Setup\ace.ico
+UninstallDisplayIcon={#State}\ace.ico
 PrivilegesRequired=lowest
 SetupIconFile=..\assets\ace.ico
 WizardStyle=modern
@@ -30,20 +31,103 @@ Compression=lzma2
 SolidCompression=yes
 
 [Messages]
-WelcomeLabel2=This sets up [name] on your computer.%n%nIt downloads the app and anything it needs (Python, Node.js, Google Chrome), which takes 5–10 minutes the first time. A window shows the progress.%n%nAfterwards, enter your ACE login once on the Settings page. The app keeps itself up to date.
+WelcomeLabel2=This sets up [name] on your computer.%n%nSetup downloads the latest app and what it needs (Python, Node.js and Google Chrome), so keep the internet on. The first time takes 5 to 15 minutes; Windows may ask for permission once or twice.%n%nAfterwards a short welcome asks for your ACE user name and password and helps you set up your AI helper (Claude Code, Codex or Antigravity).
+FinishedLabel=[name] is installed. Open it any time from the "ACE Assistant" icon on your desktop or in the Start menu.
+ClickFinish=Click Finish to close Setup.
 
 [Files]
-Source: "Install ACE Assistant.cmd"; DestDir: "{tmp}"; Flags: deleteafterinstall
-Source: "..\assets\ace.ico"; DestDir: "{localappdata}\ACE Assistant Setup"
+Source: "run-step.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
+Source: "..\assets\ace.ico"; DestDir: "{#State}"
 
 [Run]
-Filename: "{cmd}"; Parameters: "/c """"{tmp}\Install ACE Assistant.cmd"""""; StatusMsg: "Installing ACE Assistant (a window shows the progress)..."; Flags: waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step git"; StatusMsg: "Step 1 of 6: Checking for Git, and installing it if needed..."; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step download"; StatusMsg: "Step 2 of 6: Downloading the latest ACE Assistant..."; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step prereqs"; StatusMsg: "Step 3 of 6: Installing Python, Node.js and Google Chrome if they are missing (can take 5 to 10 minutes)..."; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step build"; StatusMsg: "Step 4 of 6: Preparing the app (about 3 minutes)..."; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step agents"; StatusMsg: "Step 5 of 6: Connecting the AI helpers already on this computer..."; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step shortcuts"; StatusMsg: "Step 6 of 6: Adding ACE Assistant to your desktop and Start menu..."; Flags: runhidden waituntilterminated
+Filename: "{#AppDir}\.venv\Scripts\pythonw.exe"; Parameters: "-m backend.launcher"; WorkingDir: "{#AppDir}"; Description: "Open ACE Assistant now"; Flags: postinstall nowait skipifsilent; Check: SetupSucceeded
 
 [UninstallRun]
 ; Stop the app, remove the hourly update task and the shortcuts. The app folder is handled below.
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$d = Join-Path $env:USERPROFILE 'ace_portal_automation'; Get-CimInstance Win32_Process -Filter \""Name like 'python%'\"" | Where-Object {{ $_.CommandLine -like ('*' + $d + '*') -or $_.ExecutablePath -like ($d + '*') } | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Unregister-ScheduledTask -TaskName 'ACE Assistant update' -Confirm:$false -ErrorAction SilentlyContinue; foreach ($p in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {{ Remove-Item (Join-Path $p 'ACE Assistant.lnk') -ErrorAction SilentlyContinue }"""; Flags: runhidden waituntilterminated; RunOnceId: "StopAndClean"
 
 [Code]
+function ErrorFile(): String;
+begin
+  Result := ExpandConstant('{#State}\error.txt');
+end;
+
+{ True when Setup can reach GitHub, where the app is downloaded from. }
+function Online(): Boolean;
+var
+  Http: Variant;
+begin
+  Result := False;
+  try
+    Http := CreateOleObject('WinHttp.WinHttpRequest.5.1');
+    Http.SetTimeouts(8000, 8000, 8000, 8000);
+    Http.Open('HEAD', 'https://github.com', False);
+    Http.Send('');
+    Result := Http.Status < 500;
+  except
+    Result := False;
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  while not Online() do
+  begin
+    if MsgBox('No internet connection.' + #13#10#13#10 +
+              'Setup downloads ACE Assistant and what it needs (Python, Node.js, Google Chrome), so it needs the internet. ' +
+              'Connect to the internet or the office network, then press Retry.', mbError, MB_RETRYCANCEL) = IDCANCEL then
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
+end;
+
+function SetupSucceeded(): Boolean;
+begin
+  Result := not FileExists(ErrorFile());
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Message: AnsiString;
+begin
+  if CurStep = ssInstall then
+  begin
+    DeleteFile(ErrorFile());  { a message from an earlier, failed run }
+    { The steps take minutes and report no percentage: keep the bar moving so it is clear Setup is working. }
+    WizardForm.ProgressGauge.Style := npbstMarquee;
+  end;
+  if CurStep = ssPostInstall then
+  begin
+    WizardForm.ProgressGauge.Style := npbstNormal;
+    if not SetupSucceeded() then
+    begin
+      LoadStringFromFile(ErrorFile(), Message);
+      MsgBox('Setup did not finish.' + #13#10#13#10 + String(Message), mbError, MB_OK);
+    end;
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  Message: AnsiString;
+begin
+  if (CurPageID = wpFinished) and not SetupSucceeded() then
+  begin
+    LoadStringFromFile(ErrorFile(), Message);
+    WizardForm.FinishedHeadingLabel.Caption := 'Setup did not finish';
+    WizardForm.FinishedLabel.Caption := String(Message);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Dir: String;

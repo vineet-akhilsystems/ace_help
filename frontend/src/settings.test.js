@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems, toggleFolder, updateNote, visibleModes} from './settings';
+import {OPTIONAL_TABS, aiChip, formFrom, settingsPayload, settingsProblems, toggleFolder, updateNote, visibleModes} from './settings';
 
 describe('toggleFolder', () => {
   it('adds at the end and removes regardless of case or trailing slash', () => {
@@ -84,5 +84,17 @@ describe('updateNote', () => {
     expect(updateNote(version, 'b11ad57')).toBeNull();
     expect(updateNote(version, '7227f73')).toBe('Implement ACE job tracking');
     expect(updateNote(null, '7227f73')).toBeNull();
+  });
+});
+
+describe('aiChip', () => {
+  const tool = {id: 'claude', installed: true};
+  it('says plainly where each AI helper stands', () => {
+    expect(aiChip({installed: false}, null)).toEqual({text: 'Not installed', tone: 'off'});
+    expect(aiChip(tool, null)).toEqual({text: 'Installed · not tested', tone: 'off'});
+    expect(aiChip(tool, {state: 'ready'})).toEqual({text: 'Working', tone: 'ok'});
+    expect(aiChip(tool, {state: 'signin'}).text).toBe('Not signed in');
+    expect(aiChip(tool, {state: 'offline'}).text).toBe('No internet');
+    expect(aiChip(tool, {state: 'ready'}, 'test').text).toBe('Testing…');
   });
 });

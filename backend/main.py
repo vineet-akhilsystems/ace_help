@@ -40,6 +40,9 @@ from backend.services import agent_drafts, agent_runner
 from backend.services.agent_context import day_context, skip_reason
 from backend.services.agent_drafts import AgentDraft, accept_draft
 from backend.services.user_tickets import load_user_tickets
+from backend.services.ai_tools import ensure_path as _npm_on_path
+
+_npm_on_path()  # AI helpers installed with npm are found even when this process started before they were
 
 session = Session()
 portal = Timesheets(session)
@@ -647,6 +650,25 @@ async def agent_event(event: AgentEvent):
 @app.get('/agent/agents')
 async def agent_agents():
     return agent_runner.available_agents()
+
+
+# The AI helpers people use with their own subscription (welcome step 3 and Settings): find, install, sign in, test.
+@app.get('/agent/tools')
+async def agent_tools():
+    from backend.services import ai_tools
+    return {'tools': await asyncio.to_thread(ai_tools.status), 'default': setting('AGENT_DEFAULT', 'antigravity')}
+
+
+@app.post('/agent/tools/{tool_id}/{action}')
+async def agent_tool_action(tool_id: str, action: str):
+    from backend.services import ai_tools
+    steps = {'install': ai_tools.install, 'sign-in': ai_tools.sign_in, 'test': ai_tools.test}
+    if action not in steps:
+        raise HTTPException(404, 'Unknown action.')
+    try:
+        return await asyncio.to_thread(steps[action], tool_id)
+    except ai_tools.ToolError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 class AgentDraftRequest(BaseModel):

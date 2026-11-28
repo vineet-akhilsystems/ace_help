@@ -23,7 +23,7 @@ All commands from the repo root in PowerShell unless noted. Python is always the
 | One backend test | `.\.venv\Scripts\python.exe -m pytest -q tests/test_tasks.py::test_keywords_fit_ace_25_characters` |
 | Register the `ace-timesheet` MCP server + skill with Claude Code / Antigravity / Codex | `.\setup_agents.ps1` |
 | Get the latest `main` (skips on other branches, local edits, or while the app runs) | `.\update.ps1` |
-| New PC for a non-technical user (prerequisites, shortcut, hourly update task) | `setup\Install ACE Assistant.cmd` → `install.ps1` |
+| New PC for a non-technical user | `setup\ACE Assistant Setup.exe` (build: `ISCC.exe setupce-assistant.iss`): checks the internet, then runs `setupun-step.ps1` per step (git, download latest `main`, then `install.ps1 -Step prereqs/build/agents/shortcuts`); a failure leaves a plain message in `%LOCALAPPDATA%\ACE Assistant Setup\error.txt` (log: `install.log`). `setup\Install ACE Assistant.cmd` runs `install.ps1` (all steps) without the wizard |
 
 - Colleagues start the app from the desktop/Start-menu shortcut: `pythonw -m backend.launcher` (splash while
   `start.ps1 -PrepareOnly` updates/builds, then uvicorn + a pystray tray icon with Open/Quit; output in
@@ -81,6 +81,9 @@ reads them with `streamEvents` in `frontend/src/api.js`).
   daily tray reminder, `watch_reminders`). Until a login and name are saved the frontend shows the three-step
   `welcome.jsx` instead of the tabs; `POST /settings/test-login` signs in once in a throwaway hidden browser.
   Without an AI helper, `POST /plan/notes` (`planner.notes_to_items`) turns notes into rows, one per line.
+  AI helpers (`services/ai_tools.py`, `ai-tools.jsx` in the welcome and Settings): `GET /agent/tools`,
+  `POST /agent/tools/{id}/install|sign-in|test` — npm install for Claude Code/Codex, the tool's own sign-in window,
+  and a one-question test whose failure is classified (not signed in, plan limit, offline). No API keys.
 - `app_rules.py` — business rules (see below). `app_models.py` — pydantic models (`StrictModel` forbids extra keys).
 - `services/providers.py` — `agent_json(agent, prompt, schema)` gets structured JSON from a local coding agent CLI
   (`agy`, `claude -p --json-schema`, `codex exec --output-schema`) with no tools; Codex is a `.cmd` shim, so its prompt

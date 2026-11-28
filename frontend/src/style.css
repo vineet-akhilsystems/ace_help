@@ -1520,3 +1520,34 @@ html { scroll-behavior: smooth; }
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important;
     animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
 }
+
+/* AI helpers (ai-tools.jsx) */
+.ai-tools { display: grid; gap: 12px; }
+.ai-tools > p { margin: 0; }
+.ai-tool { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px;
+  padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
+  transition: border-color var(--t-med) ease, box-shadow var(--t-med) ease; }
+.ai-tool.chosen { border-color: #91bfa0; box-shadow: 0 0 0 3px rgba(145, 191, 160, .18); }
+.ai-tool-name { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.ai-tool-name span { display: flex; flex-direction: column; gap: 2px; }
+.ai-tool-name b { font-size: 14px; }
+.ai-tool-name small { font-size: 12px; color: var(--muted); }
+.ai-tool-actions { display: flex; gap: 8px; }
+.ai-tool-note { grid-column: 1 / -1; margin: 0; font-size: 12px; color: #7a5410; animation: rise-in var(--t-med) var(--ease-out) both; }
+.ai-tool-note.ok { color: var(--green); }
+.ai-chip { font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 99px; white-space: nowrap;
+  background: #edefe9; color: var(--muted); transition: background var(--t-med) ease, color var(--t-med) ease; }
+.ai-chip.ok { background: #e3f1e4; color: #1f5a34; }
+.ai-chip.warn { background: #fbf1d9; color: #7a5410; }
+.ai-chip.bad { background: #fbe4e1; color: #8a2a1f; }
+.ai-chip.busy { background: #eaf1fb; color: #27497a; }
+.ai-tools-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ai-tools-foot small { color: var(--muted); font-size: 12px; }
+a.button-link { display: inline-block; text-decoration: none; border-radius: 8px; font-weight: 600; }
+
+/* Offline (main.jsx) */
+.offline-note { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 75;
+  max-width: min(640px, calc(100vw - 32px)); padding: 10px 16px; border-radius: 10px; font-size: 13px;
+  background: #fff3f0; color: #9b3d29; border: 1px solid #f1d2c9; box-shadow: 0 6px 20px rgba(24, 48, 31, .10);
+  animation: fade-in var(--t-med) ease both; }
+input[type=radio], input[type=checkbox] { accent-color: var(--green); }

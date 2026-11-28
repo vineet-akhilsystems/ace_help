@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {api} from './api';
 import {OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems, toggleFolder} from './settings';
 import {PageHeader} from './layout';
+import {AiTools} from './ai-tools';
 
 const SECTIONS = [['account', 'Your ACE account'], ['sources', 'What the app may read'], ['folders', 'Folders and drives'],
   ['timesheet', 'Timesheet'], ['tabs', 'Tabs'], ['ai', 'AI helper'], ['more', 'More (optional)']];
@@ -29,7 +30,6 @@ export function Settings({modeSwitch, onSaved}) {
   const setFolder = (folder, on) => set({folders: toggleFolder(form.folders, folder, on)});
   const hasFolder = folder => toggleFolder(form.folders, folder, false).length < form.folders.length;
   const problems = settingsProblems(form, settings.passwordSaved);
-  const installedAgents = settings.agents.filter(a => a.installed);
 
   async function pickFolder() {
     setError('');
@@ -180,11 +180,7 @@ export function Settings({modeSwitch, onSaved}) {
 
       <section id="settings-ai" className="panel dash-summary">
         <h3>AI helper</h3>
-        {installedAgents.length ? installedAgents.map(a => <label key={a.id} className="check">
-          <input type="radio" name="agent" checked={form.agent === a.id} onChange={() => set({agent: a.id})}/>{a.label}
-        </label>) : <p className="warning">No AI helper is installed on this computer, so “Draft with agent” is off.
-          Ask your IT team to install Claude Code or Codex, then close and reopen ACE Assistant.
-          You can still type or dictate your day in the Timesheet tab.</p>}
+        <AiTools value={form.agent} onChange={agent => set({agent})}/>
       </section>
 
       <details id="settings-more" className="panel dash-summary">
