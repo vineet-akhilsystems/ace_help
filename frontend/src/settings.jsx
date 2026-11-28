@@ -106,6 +106,14 @@ export function Settings({modeSwitch, onSaved}) {
       </section>
 
       <section className="panel dash-summary">
+        <h3>Timesheet</h3>
+        <label className="check settings-source">
+          <input type="checkbox" checked={!!form.autoSave} onChange={e => set({autoSave: e.target.checked})}/>
+          <span><b>Save timesheets in ACE automatically</b><br/><small>After Fill has checked every row, the app clicks Save in ACE and checks the saved rows. Off: you click Save in ACE yourself.</small></span>
+        </label>
+      </section>
+
+      <section className="panel dash-summary">
         <h3>AI helper</h3>
         {installedAgents.length ? installedAgents.map(a => <label key={a.id} className="check">
           <input type="radio" name="agent" checked={form.agent === a.id} onChange={() => set({agent: a.id})}/>{a.label}

@@ -29,3 +29,12 @@ describe('formFrom', () => {
     expect(settingsPayload(form)).toMatchObject({username: 'asha', password: '', speechKey: ''});
   });
 });
+
+describe('autoSave', () => {
+  it('is read into the form and sent in the payload', () => {
+    const form = formFrom({username: 'asha', autoSave: true});
+    expect(form.autoSave).toBe(true);
+    expect(settingsPayload(form).autoSave).toBe(true);
+    expect(settingsPayload(formFrom({username: 'asha'})).autoSave).toBe(false);
+  });
+});

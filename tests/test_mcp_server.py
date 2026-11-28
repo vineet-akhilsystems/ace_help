@@ -27,6 +27,44 @@ def test_read_file_refuses_outside_root(monkeypatch, tmp_path):
     assert 'outside the allowed folder' in result['error']
 
 
+def test_read_file_opens_antigravity_saved_output(monkeypatch, tmp_path):
+    # Antigravity saves a large get_day_context result to its own folder and can only read it back through us.
+    brain = tmp_path / 'brain'
+    saved = brain / 'abc' / '.system_generated' / 'steps' / '6' / 'output.txt'
+    saved.parent.mkdir(parents=True)
+    saved.write_text('{"date": "2026-11-20"}', encoding='utf-8')
+    (brain / 'abc' / 'other.txt').write_text('not a tool output', encoding='utf-8')
+    root = tmp_path / 'root'
+    root.mkdir()
+    monkeypatch.setattr(ms, 'AGY_BRAIN', brain)
+    monkeypatch.setattr(ms, 'scan_roots', lambda: [root.resolve()])
+    monkeypatch.setattr(ms, '_event', lambda message: None)
+    monkeypatch.setattr(ms, '_reads', 0)
+    assert ms.read_file(str(saved))['text'] == '{"date": "2026-11-20"}'
+    assert ms._reads == 0  # reading the day context back does not use the read budget
+    assert 'outside the allowed folder' in ms.read_file(str(brain / 'abc' / 'other.txt'))['error']
+
+
+def test_saved_output_is_read_in_small_pieces(monkeypatch, tmp_path):
+    # Antigravity saves any large tool result to a file, so a 45,000-character read would be saved again: page it.
+    brain = tmp_path / 'brain'
+    saved = brain / 'abc' / '.system_generated' / 'steps' / '5' / 'output.txt'
+    saved.parent.mkdir(parents=True)
+    text = ''.join(f'line {i:05d}\n' for i in range(4000))  # 44,000 characters
+    saved.write_text(text, encoding='utf-8')
+    events = []
+    monkeypatch.setattr(ms, 'AGY_BRAIN', brain)
+    monkeypatch.setattr(ms, '_event', events.append)
+    pieces, offset = [], 0
+    while offset is not None:
+        result = ms.read_file(str(saved), offset)
+        assert len(result['text']) <= ms.SAVED_PIECE
+        pieces.append(result['text'])
+        offset = result['nextOffset']
+    assert ''.join(pieces) == text
+    assert len(set(events)) == len(events) == len(pieces)  # each piece is a distinct step, never a "loop"
+
+
 def test_prompt_contains_date():
     text = ms.fill_ace_day('2026-10-26')
     assert '2026-10-26' in text and 'submit_draft' in text and not text.startswith('---')

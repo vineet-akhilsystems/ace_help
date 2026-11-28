@@ -105,6 +105,7 @@ class ActiveRun:
     cli_progress_at: float = 0
     cli_tool: str | None = None
     cli_tool_status: str | None = None
+    last_output: str = ''  # tail of the CLI's plain-text stdout, kept in memory only
 
 
 store = DraftStore()

@@ -178,3 +178,14 @@ export function taskIssues(tasks, options, numbers = tasks.map((_, i) => i + 1),
 export function autoSaveIssues(tasks, options) {
   return [...taskIssues(tasks, options), ...completionIssues(tasks)];
 }
+
+// Ticket dropdown choices: number, status and a short description, so a person can pick the right ticket
+// without remembering numbers. A chosen ticket missing from the list stays first, with just its number.
+export function ticketOptions(current, tickets, max = 110) {
+  const options = tickets.map(({ticket, description = '', status = ''}) => {
+    const text = [ticket, status, description.replace(/\s+/g, ' ').trim()].filter(Boolean).join(' · ');
+    return {value: ticket, label: text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text, title: description};
+  });
+  return current && !tickets.some(t => t.ticket === current)
+    ? [{value: current, label: current, title: ''}, ...options] : options;
+}

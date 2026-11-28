@@ -2,6 +2,7 @@
 import difflib
 import hashlib
 import json
+import os
 import re
 from datetime import date as Date, datetime, timedelta, timezone
 from pydantic import Field
@@ -354,17 +355,40 @@ def ticket_drafts_for_timesheet(days, form, today):
     return drafts
 
 
+def description_key(text):
+    """Two descriptions are the same ticket when these keys are equal (case, spacing and punctuation ignored)."""
+    return re.sub(r'\W+', ' ', normalize(text)).strip().casefold()
+
+
+def same_description(listed_text, wanted):
+    """Duplicate guard: does a ticket listed in ACE (its raw description) have the draft's description key? Exact
+    keys match; a shortened listing ("…" or "..." at the end, 40+ characters) matches when the draft starts with
+    it at a word boundary."""
+    listed = description_key(listed_text)
+    if listed == wanted:
+        return bool(listed)
+    cut = listed_text.rstrip().endswith(('...', '…'))
+    return cut and len(listed) >= 40 and wanted.startswith(listed + ' ')
+
+
+def duplicate_message(ticket):
+    return ('Not created: a ticket with the same description already exists ' +
+            (f'as {ticket}.' if ticket else '(saved earlier by this app; number not known).'))
+
+
+def same_person(a, b):
+    return description_key(a or '') == description_key(b or '')
+
+
 def match_new_tickets(descriptions, tickets, known):
     """Finds the ticket the user saved for each drafted description; None when not (yet) found."""
-    def key(text):
-        return re.sub(r'\W+', ' ', normalize(text)).strip().casefold()
     fresh = [t for t in tickets if t.ticket not in set(known)]
     links, used = [], set()
     for description in descriptions:
-        wanted = key(description)
+        wanted = description_key(description)
         # The Assigned grid may shorten long descriptions, so a prefix of at least 40 characters also counts.
-        found = [t.ticket for t in fresh if t.ticket not in used and (key(t.description) == wanted or (
-            len(key(t.description)) >= 40 and wanted.startswith(key(t.description))))]
+        found = [t.ticket for t in fresh if t.ticket not in used and (description_key(t.description) == wanted or (
+            len(description_key(t.description)) >= 40 and wanted.startswith(description_key(t.description))))]
         links.append(found[0] if len(found) == 1 else None)
         used.update(found[:1] if len(found) == 1 else [])
     return links
@@ -423,17 +447,51 @@ class TaskCreator:
     def load_saved(self):
         try:
             data = json.loads(self.saved_file.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
+        except OSError:
+            return {}
+        except ValueError:  # kept aside, never overwritten: it may be the only record of tickets already saved
+            try:
+                self.saved_file.replace(self.saved_file.with_name(
+                    f'{self.saved_file.name}.bak-{datetime.now().strftime("%Y%m%d-%H%M%S")}'))
+            except OSError:
+                pass
             return {}
         return data if isinstance(data, dict) else {}
 
-    def remember_saved(self, fingerprint, result):
-        self.saved[fingerprint] = result
+    def reload_saved(self):
+        """The other TaskCreator (assignment account) shares the file, so take in what it saved meanwhile. An entry
+        with a ticket number wins over one without; otherwise the file wins over this instance's older copy."""
+        disk = self.load_saved()
+        merged = {**self.saved, **disk}
+        for fingerprint, result in self.saved.items():
+            if result.get('ticket') and not (disk.get(fingerprint) or {}).get('ticket'):
+                merged[fingerprint] = result
+        self.saved = merged
+
+    def write_saved(self):
         try:
             self.saved_file.parent.mkdir(parents=True, exist_ok=True)
-            self.saved_file.write_text(json.dumps(self.saved, indent=2), encoding='utf-8')
+            temp = self.saved_file.with_name(self.saved_file.name + '.tmp')
+            temp.write_text(json.dumps(self.saved, indent=2), encoding='utf-8')
+            os.replace(temp, self.saved_file)
         except OSError:
             pass  # still guarded in memory for this run
+
+    def remember_saved(self, fingerprint, result):
+        self.reload_saved()
+        self.saved[fingerprint] = result
+        self.write_saved()
+
+    def record_number(self, description, ticket, assignee=None):
+        """A number found after the save (ACE did not show it) goes into the saved entries for that description, so
+        a later duplicate can name it. assignee: only that person's entries (or ones with no person recorded)."""
+        wanted = description_key(description)
+        self.reload_saved()
+        for result in self.saved.values():
+            if (result.get('descriptionKey') == wanted and not result.get('ticket')
+                    and (assignee is None or not result.get('assignee') or same_person(result['assignee'], assignee))):
+                result.update(ticket=ticket, status='saved')  # it exists in ACE
+        self.write_saved()
 
     @property
     def assignee(self):
@@ -511,8 +569,9 @@ class TaskCreator:
         await page.locator('#' + ids[0]).check()
         await settle(page)
 
-    async def save_page(self, page):
-        """Clicks Save & Leave Open once and reads ACE's answer; returns (ticket or None, message)."""
+    async def save_page(self, page, before_click=None):
+        """Clicks Save & Leave Open once and reads ACE's answer; returns (ticket or None, message). before_click()
+        runs just before the click, once the form is known to be a blank New Task form."""
         dialogs = []
 
         async def answer(dialog):
@@ -523,6 +582,8 @@ class TaskCreator:
             label: document.getElementById(p + 'Save')?.value ?? null})''', T)
         if state['id'] not in ('0', '') or state['label'] != 'Save & Leave Open':
             raise PortalError('This ACE tab is not a blank New Task form, so nothing was saved. Fill again.')
+        if before_click:
+            before_click()
         page.on('dialog', answer)
         try:
             await page.locator('#' + T + 'Save').click()
@@ -535,11 +596,34 @@ class TaskCreator:
         found = re.search(r'ASPL-?\d{5,8}', message, re.I)
         return (re.sub(r'(?i)^aspl-?', 'ASPL-', found[0]) if found else None), message
 
-    async def fill_one(self, index, draft, save=False):
+    def duplicate_of(self, draft, known=(), match_assignee=False):
+        """The earlier ticket with this draft's description: [number or None] when there is one, else None.
+        match_assignee (Ticket assignment): it must also be for the same person."""
+        wanted, person = description_key(draft.description), self.assignee_for(draft)
+        self.reload_saved()
+        # Unconfirmed saves count too: ACE may have created them.
+        found = [r.get('ticket') for r in self.saved.values() if r.get('descriptionKey') == wanted
+                 and (not match_assignee or same_person(r.get('assignee'), person))]
+        found += [t.ticket for t in known if same_description(t.description, wanted)
+                  and (not match_assignee or not getattr(t, 'assignedTo', '') or same_person(t.assignedTo, person))]
+        return [next((t for t in found if t), None)] if found else None
+
+    async def fill_one(self, index, draft, save=False, known=(), match_assignee=False):
         fingerprint = self.draft_key(draft)
         label = {'index': index, 'keyword': draft.keyword}
         if fingerprint in self.saved:
             return {**label, **self.saved[fingerprint], 'message': 'Already saved in ACE; not saved again.'}
+        if save and (earlier := self.duplicate_of(draft, known, match_assignee)):
+            ticket = earlier[0]
+            self.audit(draft, 'task_duplicate', ticket or 'saved earlier, number not known')
+            return {**label, 'status': 'duplicate', 'ticket': ticket, 'message': duplicate_message(ticket)}
+        record = {'descriptionKey': description_key(draft.description), 'assignee': self.assignee_for(draft)}
+        clicked = []
+
+        def before_click():
+            # Recorded before the click: if anything fails after it, ACE may still have created the ticket.
+            clicked.append(True)
+            self.remember_saved(fingerprint, {'status': 'unconfirmed', 'ticket': None, **record})
         try:
             page = self.tabs.get(fingerprint)
             reused = page is not None and not page.is_closed()
@@ -558,7 +642,7 @@ class TaskCreator:
             await page.bring_to_front()
             if save:
                 print(f'[ACE Assistant] [TASK] Saving task {index}: {draft.keyword}', flush=True)
-                ticket, ace_message = await self.save_page(page)
+                ticket, ace_message = await self.save_page(page, before_click)
                 if await self.session.is_login(page):
                     raise PortalError('The ACE session expired while saving. Check ACE before trying again.')
                 # ACE clears the form after "Saved", so the screenshot taken just before Save stays as the proof.
@@ -566,7 +650,7 @@ class TaskCreator:
                 result = {'status': 'saved' if confirmed else 'unconfirmed', 'ticket': ticket,
                           'screenshotUrl': '/screenshots/' + shot}
                 # Remembered even when unconfirmed: clicking Save again could create a duplicate ticket.
-                self.remember_saved(fingerprint, result)
+                self.remember_saved(fingerprint, {**result, **record})
                 self.audit(draft, 'task_saved' if confirmed else 'task_save_unconfirmed', ace_message, submitted=True)
                 return {**label, **result, 'aceMessage': ace_message, 'message':
                         f'Saved in ACE as {ticket}.' if ticket else 'Saved in ACE.' if confirmed else
@@ -576,6 +660,10 @@ class TaskCreator:
                     'message': ('Already open and still matches. ' if reused else '') +
                                'Filled in its own ACE tab. Review it and click "Save & Leave Open" yourself.'}
         except (PortalError, PlaywrightError) as exc:
+            if clicked:
+                self.audit(draft, 'task_save_unconfirmed', str(exc), submitted=True)
+                return {**label, 'status': 'unconfirmed', 'ticket': None,
+                        'message': 'Save was clicked but ACE did not confirm it. Check ACE before trying again.'}
             message = str(exc) if isinstance(exc, PortalError) else 'ACE interaction failed. Inspect the open tab; nothing was saved.'
             self.audit(draft, 'task_interrupted', message)
             return {**label, 'status': 'interrupted', 'message': message}
@@ -584,9 +672,12 @@ class TaskCreator:
     def draft_key(draft):
         return hashlib.sha256(draft.model_dump_json(exclude={'warnings', 'source'}).encode()).hexdigest()
 
-    async def fill(self, drafts, save=False, proceed=None, close_saved=False):
+    async def fill(self, drafts, save=False, proceed=None, close_saved=False, known=(), match_assignee=False):
         """proceed(i) is asked before ticket i; False stops there (the tickets before it are finished, never cut off).
-        close_saved closes each tab once ACE confirms its save, for long unattended runs."""
+        close_saved closes each tab once ACE confirms its save, for long unattended runs. known: tickets already in
+        ACE (.ticket, .description); a draft with the same description is not saved. match_assignee: a duplicate
+        must also be for the same person (Ticket assignment)."""
+        known = list(known)
         async with self.session.lock:
             results, not_started = [], []
             # Each ticket has its own tab, so one that fails is reported and the rest still go through.
@@ -594,7 +685,7 @@ class TaskCreator:
                 if proceed and not proceed(i):
                     not_started = list(range(i, len(drafts) + 1))
                     break
-                results.append(await self.fill_one(i, draft, save))
+                results.append(await self.fill_one(i, draft, save, known, match_assignee))
                 if close_saved and results[-1]['status'] == 'saved':
                     page = self.tabs.pop(self.draft_key(draft), None)
                     if page and not page.is_closed():

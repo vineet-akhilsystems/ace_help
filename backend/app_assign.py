@@ -11,7 +11,8 @@ from pydantic import BaseModel, Field, ValidationError
 from backend.app_models import StrictModel
 from backend.app_rules import today_ist
 from backend.app_session import PortalError
-from backend.app_tasks import TaskDraft, check_drafts, load_form, match_new_tickets, option_texts
+from backend.app_tasks import (TaskDraft, check_drafts, description_key, duplicate_message, load_form,
+                               match_new_tickets, option_texts, same_person)
 from backend.app_timesheet import set_widget, settle
 from backend.assign_rules import (AssignSettings, check_columns, clean, fingerprint, held_reasons, load_settings,
                                   now_iso, read_json, sheet_drafts, task_fields, write_json)
@@ -215,8 +216,11 @@ class AssignService:
                                  'it is not created again.')
         drafts = [t.draft for t in tickets]
         check_drafts(drafts, load_form())
-        known = [s.ticket for s in await sent_tickets(self.session)] if save else []
-        result = await self.creator.fill(drafts, save=save, proceed=proceed, close_saved=save)
+        sent = await sent_tickets(self.session) if save else []
+        known = [s.ticket for s in sent]
+        # A row is a duplicate only when the same person already has a ticket with the same description.
+        result = await self.creator.fill(drafts, save=save, proceed=proceed, close_saved=save, known=sent,
+                                         match_assignee=True)
         if not save:
             return result
         missing = [r for r in result['tasks'] if r['status'] in ('saved', 'unconfirmed') and not r.get('ticket')]
@@ -228,12 +232,21 @@ class AssignService:
                 for r, ticket in zip(missing, links):
                     if ticket:
                         r.update(ticket=ticket, status='saved', message=f'Saved in ACE as {ticket}.')
+                        d = drafts[r['index'] - 1]
+                        self.creator.record_number(d.description, ticket, self.creator.assignee_for(d))
+                        for o in result['tasks']:  # a duplicate of it in this batch gets the same number
+                            od = drafts[o['index'] - 1]
+                            if (o['status'] == 'duplicate' and not o.get('ticket')
+                                    and description_key(od.description) == description_key(d.description)
+                                    and same_person(self.creator.assignee_for(od), self.creator.assignee_for(d))):
+                                o.update(ticket=ticket, message=duplicate_message(ticket))
             except PortalError as exc:
                 for r in missing:
                     r['message'] += f' Could not read the Sent list: {exc}'
-        # Remembered before writing to the sheet, so a failed write can never lead to a second ticket.
+        # Remembered before writing to the sheet, so a failed write can never lead to a second ticket. A duplicate
+        # (the description already has a ticket) is remembered too, and its existing number is written like a new one.
         for r in result['tasks']:
-            if r['status'] in ('saved', 'unconfirmed'):
+            if r['status'] in ('saved', 'unconfirmed', 'duplicate'):
                 t = tickets[r['index'] - 1]
                 ledger[self._key(settings, by_row[t.row])] = {
                     'ticket': r.get('ticket'), 'status': r['status'], 'row': t.row, 'assignee': t.draft.assignTo,
@@ -346,7 +359,8 @@ class AssignService:
     async def run_once(self, reason='scheduled', everything=False, count=None):
         async with self.lock:
             self.running = {'reason': reason, 'since': now_iso(), 'total': 0, 'current': 0}
-            record = {'at': now_iso(), 'reason': reason, 'created': [], 'held': [], 'failed': [], 'written': []}
+            record = {'at': now_iso(), 'reason': reason, 'created': [], 'duplicate': [], 'held': [], 'failed': [],
+                      'written': []}
             try:
                 await self._run(self.auto_state(), record, everything, count)
             except Exception as exc:  # recorded and shown on the tab; the timer keeps going
@@ -399,7 +413,9 @@ class AssignService:
             t = ready[r['index'] - 1]
             item = {'row': t.row, 'assignee': t.draft.assignTo, 'ticket': r.get('ticket'), 'message': r['message'],
                     'sheet': r.get('sheet', '')}
-            (record['created'] if r['status'] in ('saved', 'unconfirmed') else record['failed']).append(item)
+            group = ('created' if r['status'] in ('saved', 'unconfirmed') else
+                     'duplicate' if r['status'] == 'duplicate' else 'failed')
+            record[group].append(item)
 
     async def loop(self):
         """Checks every 30 seconds whether a run is due; started with the app."""

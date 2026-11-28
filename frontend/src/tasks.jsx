@@ -34,7 +34,7 @@ function Choice({label, value, options, disabled, onChange, required, list}) {
   return <label className={'tf '+(bad?'bad':'')}><span>{label}{required && <i>*</i>}</span>
     <select value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}>
       <option value="">{required ? 'Select…' : '—'}</option>
-      {options?.map(o=><option key={o} value={o}>{tidy(o)}</option>)}
+      {[...new Set(options || [])].map(o=><option key={o} value={o}>{tidy(o)}</option>)}
     </select>
   </label>;
 }
@@ -107,7 +107,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
     setNotes(previous => [previous, result.transcript].filter(Boolean).join('\n'));
   }), setError);
 
-  const finished = t => ['filled', 'saved', 'unconfirmed'].includes(t.outcome?.status);
+  const finished = t => ['filled', 'saved', 'unconfirmed', 'duplicate'].includes(t.outcome?.status);
   const chosen = tasks.map((_, i) => i).filter(i => tasks[i].pick && !finished(tasks[i]));
   const picked = chosen.map(i => tasks[i]), numbers = chosen.map(i => i + 1);
   const issues = !chosen.length ? (tasks.some(t => !finished(t)) ? ['Tick at least one ticket to create.'] : [])
@@ -115,6 +115,9 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
   const unanswered = picked.filter(t => t.askDone && t.done == null).length;
   const handled = tasks.filter(t => t.outcome);
   const filled = handled.length > 0;
+  // The results sit below the full-height ticket list: bring them into view when a run finishes.
+  const resultRef = useRef(null);
+  useEffect(() => { if (filled) resultRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'}); }, [filled, handled.length]);
   const covered = tasks.filter(t => t.existingTicket).length;
   const locked = !!busy || mic.recording;
 
@@ -258,8 +261,10 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
                         onChange={e=>setTasks(ts=>ts.map((x, j)=>j===i?{...x, pick:e.target.checked}:x))}/>
                       <h3><span className="task-number">{String(i+1).padStart(2,'0')}</span> {t.keyword || 'New task'}</h3>
                     </label>
-                    {t.outcome ? <span className={'result-badge '+(t.outcome.status==='saved'?'ok':t.outcome.status==='filled'?'skip':'bad')}>
-                      {t.outcome.status==='saved' ? `Saved${t.outcome.ticket ? ' · '+t.outcome.ticket : ''}` : t.outcome.status==='filled' ? 'Filled, not saved' : 'Check ACE'}</span>
+                    {t.outcome ? <span className={'result-badge '+(t.outcome.status==='saved'?'ok':['filled','duplicate'].includes(t.outcome.status)?'skip':'bad')}>
+                      {t.outcome.status==='saved' ? `Saved${t.outcome.ticket ? ' · '+t.outcome.ticket : ''}`
+                        : t.outcome.status==='duplicate' ? `Duplicate — already exists${t.outcome.ticket ? ' as '+t.outcome.ticket : ''}`
+                        : t.outcome.status==='filled' ? 'Filled, not saved' : 'Check ACE'}</span>
                       : <button className="ghost small" disabled={off} onClick={()=>setTasks(ts=>ts.filter((_, j)=>j!==i))}>Remove</button>}
                   </div>
                   {t.existingTicket && <p className="covered">Already covered by <b>{t.existingTicket}</b>, assigned to you. A new ticket is created only if it is ticked.</p>}
@@ -316,13 +321,14 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
         )}
 
         {filled && (
-          <section className="panel result" aria-live="polite">
+          <section className="panel result" aria-live="polite" ref={resultRef}>
             <h2>In ACE</h2>
             {tasks.map((t, i) => t.outcome && [t, i]).filter(Boolean).map(([t, i]) => {
               const r = t.outcome;
               const meta = {saved:{cls:'ok', label:r.ticket ? `Saved · ${r.ticket}` : 'Saved'},
                 filled:{cls:'skip', label:'Filled — Save it in ACE'}, unconfirmed:{cls:'bad', label:'Check this ACE tab'},
-                interrupted:{cls:'bad', label:'Interrupted'}}[r.status] || {cls:'bad', label:r.status};
+                interrupted:{cls:'bad', label:'Interrupted'},
+                duplicate:{cls:'skip', label:r.ticket ? `Duplicate — already exists as ${r.ticket}` : 'Duplicate — already exists'}}[r.status] || {cls:'bad', label:r.status};
               return <article className={'result-day '+meta.cls} key={i}>
                 <div className="result-head">
                   <strong>Ticket {i+1} · {t.keyword}</strong>
@@ -343,8 +349,8 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked}) {
       </div>
     </main>
 
-    <datalist id="ace-clients">{options?.client.map(o=><option key={o} value={o}/>)}</datalist>
-    <datalist id="ace-modules">{options?.module.map(o=><option key={o} value={o}/>)}</datalist>
+    <datalist id="ace-clients">{[...new Set(options?.client || [])].map(o=><option key={o} value={o}/>)}</datalist>
+    <datalist id="ace-modules">{[...new Set(options?.module || [])].map(o=><option key={o} value={o}/>)}</datalist>
     {busy && <div role="status" className="status"><span className="spinner"/>{busy}</div>}
     <footer>
       <span>ACE TASK CREATOR</span>

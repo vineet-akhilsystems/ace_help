@@ -30,7 +30,7 @@ description: Use when adding or changing a feature in the ACE assistant app — 
 
 ## Rules a feature must keep
 
-Timesheets never saved; tickets saved only via `/tasks/create` for user-selected drafts; agents read-only; ACE
+Timesheets saved only by `/fill?save=1` when `ACE_TIMESHEET_AUTOSAVE` is on, after a verified fill; tickets saved only via `/tasks/create` for user-selected drafts; agents read-only; ACE
 writes audited to `runtime/audit.jsonl`. See CLAUDE.md "Rules that must hold".
 
 ## Finish

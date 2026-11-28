@@ -248,7 +248,7 @@ def test_interrupted_day_does_not_block_later_days(tmp_path, monkeypatch):
     plans = [sample().model_copy(update={'date': date(2026, 9, day)}) for day in (2, 3)]
     attempted = []
 
-    async def fill_one(plan):
+    async def fill_one(plan, save=False):
         attempted.append(plan.date)
         return {'date': plan.date.isoformat(),
                 'status': 'interrupted' if plan.date.day == 2 else 'filled'}
@@ -291,6 +291,254 @@ def test_zero_row_without_remove_link_says_so(tmp_path, monkeypatch):
     result, ids, grid = asyncio.run(asyncio.wait_for(run_injected(tmp_path, monkeypatch, True, link=False), 20))
     assert result['status'] == 'interrupted' and 'without a Remove link' in result['message']
     assert 'kept a zero-length row after Remove' not in result['message']
+
+
+def save_script(drop_last=False, inject_zero=False):
+    """What the fake Save does: every data row gets a saved hdnRowId, like ACE after a real Save."""
+    return '''([dropLast, injectZero]) => {
+        const grid = document.getElementById('ctl00_ContentPlaceHolder1_gvEntries');
+        document.getElementById('ctl00_ContentPlaceHolder1_btnSave').onclick = () => {
+            if (dropLast) { const rows = grid.querySelectorAll('tr'); rows[rows.length - 1].remove(); }
+            Array.from(grid.querySelectorAll('tr')).filter(r => r.querySelector('td') && r.id !== 'placeholder')
+                .forEach((r, n) => {
+                    if (r.querySelector('[id$="_hdnRowId"]')) return;
+                    const input = document.createElement('input');
+                    input.type = 'hidden'; input.id = 'ctl00_ContentPlaceHolder1_gvEntries_ctl0' + (n + 9) + '_hdnRowId';
+                    input.value = String(n + 1000);
+                    r.children[0].prepend(input);
+                });
+            if (injectZero) {
+                const row = document.createElement('tr');
+                ['<input type="hidden" id="ctl00_ContentPlaceHolder1_gvEntries_ctl99_hdnRowId" value="0">5', 'Augastam (New Product)',
+                 'Task', 'Augastam ai', 'Office', 'x', '9:57PM', '9:57PM', '00:00', 'Edit', 'Remove']
+                    .forEach(value => { const cell = document.createElement('td'); cell.innerHTML = value; row.appendChild(cell); });
+                grid.appendChild(row);
+            }
+        };
+    }''', [drop_last, inject_zero]
+
+
+async def run_save(tmp_path, monkeypatch, html=HTML, drop_last=False, inject_zero=False, save=True, then_save=False):
+    import backend.app_timesheet as module
+    monkeypatch.setattr(module, 'RUNTIME', tmp_path)
+    async with async_playwright() as driver:
+        browser = await driver.chromium.launch()
+        page = await browser.new_page()
+        await page.set_content(html)
+        script, args = save_script(drop_last, inject_zero)
+        await page.evaluate(script, args)
+        portal = Timesheets(FakeSession(page))
+        results = [(await portal.fill([sample()], save=save))['days'][0]]
+        if then_save:
+            results.append((await portal.fill([sample()], save=True))['days'][0])
+        ids = await page.locator('[id$="_hdnRowId"]').evaluate_all('els => els.map(e => e.value)')
+        grid = await portal.grid(page)
+        await browser.close()
+    audit = (tmp_path / 'audit.jsonl').read_text(encoding='utf-8').splitlines()
+    import json
+    return results, ids, grid, [json.loads(line) for line in audit]
+
+
+def test_save_clicks_save_and_confirms_rows(tmp_path, monkeypatch):
+    (result,), ids, grid, audit = asyncio.run(run_save(tmp_path, monkeypatch))
+    assert result['status'] == 'saved', result
+    assert result['message'].startswith('Saved in ACE.')
+    assert len(result['gridRows']) == 2 and len(grid) == 2
+    events = {a['event']: a for a in audit}
+    assert events['saved']['submitted'] is True and 'before_save' in events
+    assert events['before_save']['submitted'] is False
+
+
+def test_without_save_nothing_is_saved(tmp_path, monkeypatch):
+    (result,), ids, grid, audit = asyncio.run(run_save(tmp_path, monkeypatch, save=False))
+    assert result['status'] == 'filled', result
+    assert not {'saved', 'before_save'} & {a['event'] for a in audit}
+    assert not any(1000 <= int(i) < 2000 for i in ids)
+
+
+def test_unconfirmed_when_ace_drops_a_row(tmp_path, monkeypatch):
+    (result,), ids, grid, audit = asyncio.run(run_save(tmp_path, monkeypatch, drop_last=True))
+    assert result['status'] == 'unconfirmed', result
+    assert result['message'].startswith('Save not confirmed')
+    assert any(a['event'] == 'save_unconfirmed' for a in audit)
+
+
+def test_injected_rows_never_saved_when_removal_fails(tmp_path, monkeypatch):
+    (result,), ids, grid, audit = asyncio.run(asyncio.wait_for(
+        run_save(tmp_path, monkeypatch, html=injected_html(removable=False)), 20))
+    assert result['status'] == 'interrupted', result
+    assert not any(1000 <= int(i) < 2000 for i in ids)
+    assert 'before_save' not in {a['event'] for a in audit}
+
+
+def test_retry_saves_rows_already_in_draft(tmp_path, monkeypatch):
+    results, ids, grid, audit = asyncio.run(run_save(tmp_path, monkeypatch, save=False, then_save=True))
+    assert [r['status'] for r in results] == ['filled', 'saved'], results
+    assert len(grid) == 2
+
+
+def test_verification_ignores_injected_zero_rows(tmp_path, monkeypatch):
+    (result,), ids, grid, audit = asyncio.run(run_save(tmp_path, monkeypatch, inject_zero=True))
+    assert result['status'] == 'saved', result
+
+
+async def run_failure_after_save(tmp_path, monkeypatch, skip_removal=False):
+    import json
+    import backend.app_timesheet as module
+    monkeypatch.setattr(module, 'RUNTIME', tmp_path)
+    async with async_playwright() as driver:
+        browser = await driver.chromium.launch()
+        page = await browser.new_page()
+        await page.set_content(injected_html() if skip_removal else HTML)
+        script, args = save_script()
+        await page.evaluate(script, args)
+        await page.evaluate('''() => { window.saveClicks = 0; const b = document.getElementById('ctl00_ContentPlaceHolder1_btnSave');
+            const run = b.onclick; b.onclick = () => { window.saveClicks++; run(); }; }''')
+        session = FakeSession(page)
+
+        async def broken(path):
+            raise module.PortalError('boom')
+
+        session.background = broken
+        portal = Timesheets(session)
+        if skip_removal:
+            async def keep(*args):
+                return 0
+            portal.remove_injected = keep
+        first = (await portal.fill([sample()], save=True))['days'][0]
+        clicks = await page.evaluate('window.saveClicks')
+        retry = (await portal.fill([sample()], save=True))['days'][0]
+        clicks_after_retry = await page.evaluate('window.saveClicks')
+        draft_kept = '2026-09-23' in portal.drafts
+        await browser.close()
+    audit = [json.loads(l) for l in (tmp_path / 'audit.jsonl').read_text(encoding='utf-8').splitlines()]
+    return first, retry, clicks, clicks_after_retry, draft_kept, audit
+
+
+def test_failure_after_save_is_unconfirmed_and_never_saves_twice(tmp_path, monkeypatch):
+    first, retry, clicks, after_retry, draft_kept, audit = asyncio.run(run_failure_after_save(tmp_path, monkeypatch))
+    assert first['status'] == 'unconfirmed', first
+    assert first['message'] == 'Save not confirmed: ACE could not be re-read after Save. Check the date in ACE.'
+    assert len(first['gridRows']) == 2 and first['screenshotUrl']
+    assert any(a['event'] == 'save_unconfirmed' and a['submitted'] is True for a in audit)
+    assert clicks == 1 and after_retry == 1 and not draft_kept
+    assert retry['status'] == 'skipped'
+
+
+def test_zero_row_still_present_blocks_save(tmp_path, monkeypatch):
+    first, retry, clicks, after_retry, draft_kept, audit = asyncio.run(
+        run_failure_after_save(tmp_path, monkeypatch, skip_removal=True))
+    assert first['status'] == 'filled' and 'zero-length row' in first['message'], first
+    assert clicks == 0 and 'before_save' not in {a['event'] for a in audit}
+
+
+def test_saved_zero_row_does_not_block_save(tmp_path, monkeypatch):
+    (result,), ids, grid, audit = asyncio.run(run_save(tmp_path, monkeypatch, html=injected_html()))
+    assert result['status'] == 'saved', result
+    assert '697281' in ids
+
+
+async def run_already_saved(tmp_path, monkeypatch):
+    import backend.app_timesheet as module
+    monkeypatch.setattr(module, 'RUNTIME', tmp_path)
+    async with async_playwright() as driver:
+        browser = await driver.chromium.launch()
+        page = await browser.new_page()
+        await page.set_content(HTML)
+        script, args = save_script()
+        await page.evaluate(script, args)
+        portal = Timesheets(FakeSession(page))
+        first = (await portal.fill([sample()]))['days'][0]
+        # The user clicks Save in ACE themselves; the draft tab stays on the date.
+        await page.evaluate("() => document.getElementById('ctl00_ContentPlaceHolder1_btnSave').click()")
+        await page.evaluate('''() => { window.saveClicks = 0; const b = document.getElementById('ctl00_ContentPlaceHolder1_btnSave');
+            const run = b.onclick; b.onclick = () => { window.saveClicks++; run(); }; }''')
+        second = (await portal.fill([sample()], save=True))['days'][0]
+        clicks = await page.evaluate('window.saveClicks')
+        await browser.close()
+    return first, second, clicks
+
+
+def test_rows_already_saved_are_not_saved_again(tmp_path, monkeypatch):
+    first, second, clicks = asyncio.run(run_already_saved(tmp_path, monkeypatch))
+    assert first['status'] == 'filled'
+    assert second['status'] == 'skipped', second
+    assert second['message'] == 'These rows are already saved in ACE, so Save was not clicked again.'
+    assert clicks == 0
+
+
+class SaveTabSession(TabSession):
+    """A fresh tab per open() with a counting Save button; background() reads a different, empty tab."""
+    def __init__(self, browser):
+        super().__init__(browser)
+        self.reads = []
+
+    async def open(self, path):
+        page = await super().open(path)
+        script, args = save_script()
+        await page.evaluate(script, args)
+        await page.evaluate('''() => { window.saveClicks = 0; const b = document.getElementById('ctl00_ContentPlaceHolder1_btnSave');
+            const run = b.onclick; b.onclick = () => { window.saveClicks++; run(); }; }''')
+        return page
+
+    async def background(self, path):
+        page = await self.browser.new_page()
+        await page.set_content(HTML)
+        self.reads.append(page)
+        return page
+
+
+async def run_unconfirmed_tabs(tmp_path, monkeypatch, plans, retry=False):
+    import backend.app_timesheet as module
+    monkeypatch.setattr(module, 'RUNTIME', tmp_path)
+    async with async_playwright() as driver:
+        browser = await driver.chromium.launch()
+        session = SaveTabSession(browser)
+        portal = Timesheets(session)
+        results = (await portal.fill(plans, save=True))['days']
+        if retry:
+            results += (await portal.fill(plans, save=True))['days']
+        clicks = [await p.evaluate('window.saveClicks') for p in session.opened]
+        reads_closed = all(p.is_closed() for p in session.reads)
+        await browser.close()
+    return results, clicks, reads_closed
+
+
+def test_confirm_read_uses_its_own_page(tmp_path, monkeypatch):
+    results, clicks, reads_closed = asyncio.run(run_unconfirmed_tabs(tmp_path, monkeypatch, [sample()]))
+    assert results[0]['status'] == 'unconfirmed', results
+    assert results[0]['message'].startswith('Save not confirmed: ACE shows 0 of 2 rows')
+    assert clicks == [1] and reads_closed
+
+
+def test_unconfirmed_date_is_never_saved_again(tmp_path, monkeypatch):
+    results, clicks, _ = asyncio.run(run_unconfirmed_tabs(tmp_path, monkeypatch, [sample()], retry=True))
+    assert [r['status'] for r in results] == ['unconfirmed', 'filled'], results
+    assert results[1]['message'] == ('An earlier Save for this date was not confirmed, so the app did not click Save '
+                                     'again. Check the date in ACE and save it yourself if needed.')
+    assert clicks == [1, 0]
+
+
+def test_days_after_an_unconfirmed_save_are_not_saved(tmp_path, monkeypatch):
+    plans = [sample(), sample().model_copy(update={'date': date(2026, 9, 24)})]
+    results, clicks, _ = asyncio.run(run_unconfirmed_tabs(tmp_path, monkeypatch, plans))
+    assert [r['status'] for r in results] == ['unconfirmed', 'filled'], results
+    assert results[1]['message'] == ("Not saved: an earlier day's Save could not be confirmed. "
+                                     'Check ACE, then save this day yourself.')
+    assert clicks == [1, 0]
+
+
+def test_timesheet_autosave_setting(monkeypatch):
+    from backend.config import timesheet_autosave
+    monkeypatch.delenv('ACE_TIMESHEET_AUTOSAVE', raising=False)
+    monkeypatch.setattr('backend.config.FILE_ENV', {})
+    assert timesheet_autosave() is False
+    for value in ('1', 'TRUE', 'yes', 'on'):
+        monkeypatch.setenv('ACE_TIMESHEET_AUTOSAVE', value)
+        assert timesheet_autosave() is True, value
+    for value in ('0', 'off', ''):
+        monkeypatch.setenv('ACE_TIMESHEET_AUTOSAVE', value)
+        assert timesheet_autosave() is False, value
 
 
 TICKETS_HTML = '''<!doctype html><html><body>

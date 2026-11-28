@@ -3,7 +3,8 @@
 A local Windows app that drafts your [ACE](http://ace.akhilsystems.com) **daily task report** and **ACE tickets**
 from your real work, then fills them in a Chrome window you can watch.
 
-> **It never saves a timesheet.** You review and save each day in ACE yourself.
+> **Timesheets are saved only if you turn on "Save timesheets in ACE automatically" in Settings**, and only after
+> every row is checked. Otherwise you review and save each day in ACE yourself.
 > Tickets are saved only when you tick them and choose **Create selected in ACE** (exceptions are listed under
 > [Safety](#safety)).
 
@@ -160,7 +161,8 @@ results.
 
 ## Safety
 
-- **Timesheets are never saved by the app.**
+- **Timesheets are saved only if you turn on "Save timesheets in ACE automatically" in Settings**, after every row is
+  checked; the app then re-reads the date to confirm. Otherwise you save each day in ACE yourself.
 - **Tickets are saved only** when you tick them and choose **Create selected in ACE**, with two exceptions you
   trigger yourself: **Create & save tickets** on the Timesheet tab, and **Ticket assignment** once it's switched on.
 - Every fill and save is recorded in `runtime\audit.jsonl` (fills marked unsubmitted; saves marked submitted, with

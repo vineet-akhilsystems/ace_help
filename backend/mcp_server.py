@@ -22,6 +22,13 @@ OUT_OF_READS = (f'Reading budget of {READ_BUDGET} reads used up. Write the tasks
                 'submit_draft now.')
 _reads = 0
 _read_results = {}
+# Antigravity saves any large tool result (the day context always is) to brain/<id>/.system_generated/steps/<n>/
+# output.txt. Its own file tools are denied in drafting runs, so it can only read that file back through read_file.
+AGY_BRAIN = Path.home() / '.gemini' / 'antigravity-cli' / 'brain'
+# A read of that file must itself stay small, or Antigravity saves the answer to yet another file (seen 2026-11-28:
+# it read the 45,000-character context five times and was stopped as a loop). Tool results of a few hundred
+# characters stay inline; 20,000 were already saved, so pieces stay well under that.
+SAVED_PIECE = 8000
 
 mcp = FastMCP('ace-timesheet')
 
@@ -128,8 +135,31 @@ def list_dir(path: str) -> list[dict] | dict:
 
 @mcp.tool()
 def read_file(path: str, offset: int = 0) -> dict:
-    """Read a text file inside the user's work folder, up to 60,000 characters from offset."""
+    """Read a text file inside the user's work folder, up to 60,000 characters from offset. Also reads a tool result
+    the agent saved to a file because it was too large, such as the get_day_context output."""
+    saved = _saved_tool_output(path)
+    if saved:
+        offset = max(offset, 0)
+        _event(f'Reading the saved day context from character {offset}')
+        result = _guard(safe_fs.read_file, str(saved), saved.parent, offset, SAVED_PIECE)
+        if 'text' in result:
+            result['nextOffset'] = offset + SAVED_PIECE if result['truncated'] else None
+            if result['nextOffset'] is not None:
+                result['hint'] = f'More follows: call read_file with the same path and offset {result["nextOffset"]}.'
+        return result
     return _read(f'Reading {path} at offset {offset}', safe_fs.read_file, path, root_for(path, scan_roots()), offset)
+
+
+def _saved_tool_output(path: str) -> Path | None:
+    """The resolved path when it is one of Antigravity's saved tool results (steps/<n>/output.txt), else None."""
+    try:
+        resolved = Path(path.removeprefix('file:///')).resolve(strict=True)
+        relative = resolved.relative_to(AGY_BRAIN.resolve())
+    except (OSError, ValueError):
+        return None
+    parts = relative.parts
+    ok = len(parts) == 5 and parts[1] == '.system_generated' and parts[2] == 'steps' and parts[4] == 'output.txt'
+    return resolved if ok else None
 
 
 @mcp.tool()

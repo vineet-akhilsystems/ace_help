@@ -180,8 +180,9 @@ def test_existing_ticket_is_kept_only_when_it_is_mine(monkeypatch):
     assert 'ASPL-170001 (Open): Vitals not saving' in prompts[0]
 
 
-def test_saved_ticket_is_never_saved_twice():
+def test_saved_ticket_is_never_saved_twice(monkeypatch, tmp_path):
     import asyncio
+    monkeypatch.setattr(app_tasks, 'RUNTIME', tmp_path)  # never the real runtime/tasks_saved.json
     creator = app_tasks.TaskCreator(session=None)
     d = draft()
     fp = __import__('hashlib').sha256(d.model_dump_json(exclude={'warnings', 'source'}).encode()).hexdigest()
@@ -203,9 +204,11 @@ def test_saved_guard_survives_a_backend_restart(monkeypatch, tmp_path):
     assert app_tasks.TaskCreator(session=None).saved == {}
 
 
-def test_create_finds_ticket_number_when_ace_does_not_show_it(monkeypatch):
+def test_create_finds_ticket_number_when_ace_does_not_show_it(monkeypatch, tmp_path):
     from backend import main
     from backend.app_models import Ticket
+    monkeypatch.setattr(main.creator, 'saved_file', tmp_path / 'tasks_saved.json')  # the found number is recorded
+    monkeypatch.setattr(main.creator, 'saved', {})
     monkeypatch.setattr(app_tasks, 'load_form', lambda: FORM)
     monkeypatch.setattr(main, 'load_form', lambda: FORM)
     monkeypatch.setattr(main.creator, 'fill', AsyncMock(return_value={'tasks': [
@@ -226,11 +229,12 @@ def test_keywords_fit_ace_25_characters():
         draft(keyword='x' * 26)
 
 
-def test_one_failed_ticket_does_not_stop_the_rest(monkeypatch):
+def test_one_failed_ticket_does_not_stop_the_rest(monkeypatch, tmp_path):
     import asyncio
+    monkeypatch.setattr(app_tasks, 'RUNTIME', tmp_path)
     creator = app_tasks.TaskCreator(session=type('S', (), {'lock': asyncio.Lock()})())
     calls = []
-    async def one(index, d, save=False):
+    async def one(index, d, save=False, known=(), match_assignee=False):
         calls.append(index)
         return {'index': index, 'status': 'interrupted' if index == 1 else 'saved', 'ticket': None}
     monkeypatch.setattr(creator, 'fill_one', one)
@@ -238,9 +242,10 @@ def test_one_failed_ticket_does_not_stop_the_rest(monkeypatch):
     assert calls == [1, 2, 3] and result['notStarted'] == [] and result['saved'] is True
 
 
-def test_save_refuses_a_form_holding_an_existing_ticket():
+def test_save_refuses_a_form_holding_an_existing_ticket(monkeypatch, tmp_path):
     import asyncio
     from backend.app_session import PortalError
+    monkeypatch.setattr(app_tasks, 'RUNTIME', tmp_path)
     clicked = []
     class Locator:
         async def click(self): clicked.append(True)
@@ -269,3 +274,195 @@ def test_past_work_records_its_day_but_targets_the_future(monkeypatch):
                                                     date(2026, 10, 28)))
     assert [(t['workDate'], t['targetDate']) for t in tasks] == [
         ('2026-10-21', '2026-10-29T18:00'), (None, '2026-10-29T18:00'), (None, '2026-10-29T18:00')]  # ACE rejects past targets
+
+
+# ---------- no second ticket with the same description ----------
+
+def stub_creator(monkeypatch, tmp_path, first=175001, fail_after_click=False):
+    """A TaskCreator whose ACE page work is faked; each Save returns the next number (no number when first is None,
+    like ACE usually does; an error after the click when fail_after_click)."""
+    import asyncio
+    monkeypatch.setattr(app_tasks, 'RUNTIME', tmp_path)
+
+    class Session:
+        lock = asyncio.Lock()
+        async def is_login(self, page): return False
+
+    class Page:
+        def is_closed(self): return False
+        async def screenshot(self, path, full_page): pass
+        async def bring_to_front(self): pass
+        async def close(self): pass
+
+    creator, saves = app_tasks.TaskCreator(Session()), []
+
+    async def open_form(): return Page()
+    async def fill_page(page, d): pass
+    async def read_values(page): return {}
+    async def save_page(page, before_click=None):
+        before_click()
+        saves.append(page)
+        if fail_after_click:
+            from backend.app_session import PortalError
+            raise PortalError('ACE stopped answering.')
+        return (f'ASPL-{first + len(saves) - 1}' if first else None), 'Saved'
+    monkeypatch.setattr(creator, 'open_form', open_form)
+    monkeypatch.setattr(creator, 'fill_page', fill_page)
+    monkeypatch.setattr(creator, 'read_values', read_values)
+    monkeypatch.setattr(creator, 'save_page', save_page)
+    monkeypatch.setattr(creator, 'differences', lambda actual, d: [])
+    return creator, saves
+
+
+def create(creator, drafts, **kw):
+    import asyncio
+    return asyncio.run(creator.fill(drafts, save=True, **kw))['tasks']
+
+
+def test_same_description_is_not_saved_twice(monkeypatch, tmp_path):
+    creator, saves = stub_creator(monkeypatch, tmp_path)
+    [first] = create(creator, [draft()])
+    assert (first['status'], first['ticket']) == ('saved', 'ASPL-175001')
+    [second] = create(creator, [draft(targetDate='2026-10-02T18:00', priority='Medium')])
+    assert (second['status'], second['ticket']) == ('duplicate', 'ASPL-175001')
+    assert second['message'] == 'Not created: a ticket with the same description already exists as ASPL-175001.'
+    assert len(saves) == 1
+
+
+def test_description_matches_ignore_case_spacing_punctuation(monkeypatch, tmp_path):
+    creator, saves = stub_creator(monkeypatch, tmp_path)
+    create(creator, [draft(description='Fixed the OCR upload.')])
+    [again] = create(creator, [draft(description='fixed  the ocr upload', keyword='ocr')])
+    assert (again['status'], again['ticket']) == ('duplicate', 'ASPL-175001') and len(saves) == 1
+
+
+def test_known_ace_ticket_blocks_save(monkeypatch, tmp_path):
+    from backend.app_models import Ticket
+    creator, saves = stub_creator(monkeypatch, tmp_path)
+    [same] = create(creator, [draft()], known=[Ticket(ticket='ASPL-175450', description='Vitals not saving')])
+    assert (same['status'], same['ticket']) == ('duplicate', 'ASPL-175450')
+    start = 'Vitals not saving on the nurse workbench after'  # 40+ characters, shortened by ACE with "…"
+    [cut] = create(creator, [draft(description=start + ' the template update')],
+                   known=[Ticket(ticket='ASPL-175451', description=start + '…')])
+    assert (cut['status'], cut['ticket']) == ('duplicate', 'ASPL-175451')
+    [short] = create(creator, [draft(description='Vitals not saving on the ward')],
+                     known=[Ticket(ticket='ASPL-175452', description='Vitals not saving')])
+    assert short['status'] == 'saved' and len(saves) == 1
+
+
+def test_two_same_drafts_in_one_batch_create_one_ticket(monkeypatch, tmp_path):
+    creator, saves = stub_creator(monkeypatch, tmp_path)
+    results = create(creator, [draft(), draft(keyword='vitals again', targetDate='2026-10-02T18:00')])
+    assert [(r['status'], r['ticket']) for r in results] == [('saved', 'ASPL-175001'), ('duplicate', 'ASPL-175001')]
+    assert len(saves) == 1
+
+
+def test_saved_record_is_shared_between_creators(monkeypatch, tmp_path):
+    import json
+    mine, my_saves = stub_creator(monkeypatch, tmp_path)
+    agent, agent_saves = stub_creator(monkeypatch, tmp_path, first=190001)  # both exist before either saves
+    create(mine, [draft()])
+    [refused] = create(agent, [draft(priority='Medium')])
+    assert (refused['status'], refused['ticket']) == ('duplicate', 'ASPL-175001') and agent_saves == []
+    create(agent, [draft(description='Other work', keyword='other')])
+    record = json.loads((tmp_path / 'tasks_saved.json').read_text(encoding='utf-8'))
+    assert sorted(r['ticket'] for r in record.values()) == ['ASPL-175001', 'ASPL-190001']
+    [back] = create(mine, [draft(description='other work.', keyword='other2')])
+    assert (back['status'], back['ticket']) == ('duplicate', 'ASPL-190001') and len(my_saves) == 1
+
+
+def test_duplicate_of_a_save_without_a_number_says_so(monkeypatch, tmp_path):
+    creator, saves = stub_creator(monkeypatch, tmp_path)
+    creator.remember_saved('earlier', {'status': 'unconfirmed', 'ticket': None,
+                                       'descriptionKey': app_tasks.description_key('Vitals not saving')})
+    [result] = create(creator, [draft()])
+    assert (result['status'], result['ticket']) == ('duplicate', None) and saves == []
+    assert result['message'] == ('Not created: a ticket with the same description already exists '
+                                 '(saved earlier by this app; number not known).')
+
+
+def test_error_after_the_save_click_is_unconfirmed_and_blocks_a_retry(monkeypatch, tmp_path):
+    creator, saves = stub_creator(monkeypatch, tmp_path, fail_after_click=True)
+    [first] = create(creator, [draft()])
+    assert (first['status'], first['ticket']) == ('unconfirmed', None)
+    assert first['message'] == 'Save was clicked but ACE did not confirm it. Check ACE before trying again.'
+    [retry] = create(creator, [draft(priority='Medium')])
+    assert retry['status'] == 'duplicate' and len(saves) == 1
+
+
+def test_a_full_listed_description_is_not_a_prefix_of_a_longer_one(monkeypatch, tmp_path):
+    from backend.app_models import Ticket
+    creator, saves = stub_creator(monkeypatch, tmp_path)
+    listed = 'Login fails on the registration desk with wrong password'
+    [longer] = create(creator, [draft(description=listed + ' on the mobile app')],
+                      known=[Ticket(ticket='ASPL-175460', description=listed)])
+    assert longer['status'] == 'saved'
+    [cut] = create(creator, [draft(description=listed + ' on the web app', keyword='web')],
+                   known=[Ticket(ticket='ASPL-175461', description=listed + '...')])
+    assert (cut['status'], cut['ticket']) == ('duplicate', 'ASPL-175461')
+    [mid_word] = create(creator, [draft(description=listed + 'word reset', keyword='reset')],
+                        known=[Ticket(ticket='ASPL-175462', description=listed + '…')])
+    assert mid_word['status'] == 'saved' and len(saves) == 2
+
+
+def test_found_number_is_kept_for_later_duplicates(monkeypatch, tmp_path):
+    from backend import main
+    from backend.app_models import Ticket
+    creator, saves = stub_creator(monkeypatch, tmp_path, first=None)  # ACE shows no number
+    monkeypatch.setattr(main, 'creator', creator)
+    monkeypatch.setattr(main, 'load_form', lambda: FORM)
+    monkeypatch.setattr(main.portal, 'tickets', AsyncMock(return_value=[Ticket(ticket='ASPL-170003', description='Vitals not saving')]))
+    monkeypatch.setattr(main.portal, 'ticket_cache', [])
+    with TestClient(app) as client:
+        first = client.post('/tasks/create', json=[draft().model_dump(mode='json')], headers=HEADERS).json()['tasks'][0]
+        again = client.post('/tasks/create', json=[draft(priority='Medium').model_dump(mode='json')], headers=HEADERS).json()['tasks'][0]
+    assert (first['status'], first['ticket']) == ('saved', 'ASPL-170003')
+    assert (again['status'], again['ticket']) == ('duplicate', 'ASPL-170003') and len(saves) == 1
+
+
+def test_a_stale_copy_never_drops_a_ticket_number(monkeypatch, tmp_path):
+    creator, _ = stub_creator(monkeypatch, tmp_path)
+    other, _ = stub_creator(monkeypatch, tmp_path)
+    creator.remember_saved('fp', {'status': 'unconfirmed', 'ticket': None, 'descriptionKey': 'x'})
+    other.reload_saved()  # other now holds the entry without a number
+    creator.record_number('x', 'ASPL-175470')
+    other.remember_saved('fp2', {'status': 'saved', 'ticket': 'ASPL-175471', 'descriptionKey': 'y'})
+    assert {k: v['ticket'] for k, v in app_tasks.TaskCreator(None).saved.items()} == {'fp': 'ASPL-175470', 'fp2': 'ASPL-175471'}
+
+
+def test_own_work_duplicate_is_by_description_only(monkeypatch, tmp_path):
+    creator, saves = stub_creator(monkeypatch, tmp_path)
+    create(creator, [draft(assignTo='Vineet Kukreti')])
+    [other] = create(creator, [draft(assignTo='Gaurav Bagouli')])
+    assert other['status'] == 'duplicate' and len(saves) == 1
+
+
+def test_assignment_duplicate_needs_the_same_person(monkeypatch, tmp_path):
+    creator, saves = stub_creator(monkeypatch, tmp_path)
+    create(creator, [draft(assignTo='Gaurav Bagouli')], match_assignee=True)
+    [naveen] = create(creator, [draft(assignTo='Naveen Shekhar Mishra')], match_assignee=True)
+    [gaurav] = create(creator, [draft(assignTo='Gaurav  Bagouli', priority='Medium')], match_assignee=True)
+    assert (naveen['status'], gaurav['status'], gaurav['ticket']) == ('saved', 'duplicate', 'ASPL-175001')
+    assert len(saves) == 2
+
+
+def test_an_unreadable_saved_record_is_kept_aside(monkeypatch, tmp_path):
+    import json
+    (tmp_path / 'tasks_saved.json').write_text('{broken', encoding='utf-8')
+    creator, _ = stub_creator(monkeypatch, tmp_path)
+    [backup] = tmp_path.glob('tasks_saved.json.bak-*')
+    assert backup.read_text(encoding='utf-8') == '{broken'
+    create(creator, [draft()])
+    assert list(json.loads((tmp_path / 'tasks_saved.json').read_text(encoding='utf-8')).values())[0]['ticket'] == 'ASPL-175001'
+    assert not list(tmp_path.glob('*.tmp'))
+
+
+def test_a_found_number_goes_only_to_that_persons_entries(monkeypatch, tmp_path):
+    creator, _ = stub_creator(monkeypatch, tmp_path)
+    key = app_tasks.description_key('Vitals not saving')
+    for fp, person in (('mine', 'Vineet Kukreti'), ('other', 'Gaurav Bagouli'), ('old', '')):
+        creator.remember_saved(fp, {'status': 'unconfirmed', 'ticket': None, 'descriptionKey': key, 'assignee': person})
+    creator.record_number('Vitals not saving', 'ASPL-175490', 'vineet  kukreti')
+    saved = app_tasks.TaskCreator(None).saved
+    assert {fp: (r['status'], r['ticket']) for fp, r in saved.items()} == {
+        'mine': ('saved', 'ASPL-175490'), 'other': ('unconfirmed', None), 'old': ('saved', 'ASPL-175490')}

@@ -57,11 +57,23 @@ CACHE_SECONDS = 300
 _cache: dict = {}
 
 
+def _scraped(fallback) -> list[UserTicket]:
+    return [UserTicket(ticket=t.ticket, description=t.description, module=t.module, taskType=t.taskType,
+                       status=t.status) for t in fallback]
+
+
+def _with_new_scraped(tickets: list[UserTicket], fallback) -> list[UserTicket]:
+    """The reporting database lags behind ACE, so tickets saved since its last sync are only in the scraped Assigned
+    list (`fallback`): add those. A ticket the database has keeps the database row (it has dates)."""
+    known = {t.ticket for t in tickets}
+    return list(tickets) + [t for t in _scraped(fallback) if t.ticket not in known]
+
+
 def load_user_tickets(fallback) -> tuple[list[UserTicket], str | None]:
     # One read of the reporting database takes ~30 s; a draft run asks for it for the context and every ticket check.
     cached = _cache.get('tickets')
     if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
-        return list(cached[1]), None
+        return _with_new_scraped(cached[1], fallback), None
     path = Path(setting('ACE_MCP_PATH') or ROOT.parent / 'ace_mcp')
     try:
         if not (path / 'ace' / 'tools.py').exists():
@@ -72,10 +84,9 @@ def load_user_tickets(fallback) -> tuple[list[UserTicket], str | None]:
         rows = tools.search_tickets(limit=5000)['rows']
         tickets = rows_to_user_tickets(rows, setting('ACE_ASSIGNEE', 'Vineet Kukreti'))
         _cache['tickets'] = (time.monotonic(), tickets)
-        return list(tickets), None
+        return _with_new_scraped(tickets, fallback), None
     except Exception:
-        return [UserTicket(ticket=t.ticket, description=t.description, module=t.module,
-                           taskType=t.taskType, status=t.status) for t in fallback], FALLBACK_WARNING
+        return _scraped(fallback), FALLBACK_WARNING
 
 
 def rank_for_day(tickets: list[UserTicket], day: date, limit: int = 60) -> list[UserTicket]:

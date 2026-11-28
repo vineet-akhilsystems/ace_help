@@ -51,7 +51,7 @@ def test_save_writes_only_the_users_choices(env, tmp_path):
     saved = {}
     result = app_settings.save_settings(update(tmp_path), save=lambda k, v: saved.update({k: v}))
     assert saved == {'ACE_USERNAME': 'old', 'ACE_ASSIGNEE': 'Asha Rao', 'AGENT_CONTEXT_SOURCES': 'email,recent',
-                     'AGENT_SCAN_ROOT': str(tmp_path)}
+                     'AGENT_SCAN_ROOT': str(tmp_path), 'ACE_TIMESHEET_AUTOSAVE': '0'}
     assert result == {'restart': False}
 
 
@@ -95,3 +95,19 @@ def test_settings_api_is_local_only_and_saves(env, tmp_path, monkeypatch):
     response = client.post('/settings', headers=HEADERS, json=body)
     assert response.status_code == 200 and saved['ACE_ASSIGNEE'] == 'Asha Rao'
     assert client.post('/settings', headers=HEADERS, json=body | {'folders': []}).status_code == 422
+
+
+def test_autosave_switch_is_saved_and_read_back(env, tmp_path):
+    saved = {}
+    app_settings.save_settings(update(tmp_path, autoSave=True), save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_TIMESHEET_AUTOSAVE'] == '1'
+    saved.clear()
+    app_settings.save_settings(update(tmp_path), save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_TIMESHEET_AUTOSAVE'] == '0'
+
+
+def test_read_settings_reports_autosave(env, monkeypatch):
+    monkeypatch.setattr(app_settings, 'timesheet_autosave', lambda: True)
+    assert app_settings.read_settings()['autoSave'] is True
+    monkeypatch.setattr(app_settings, 'timesheet_autosave', lambda: False)
+    assert app_settings.read_settings()['autoSave'] is False

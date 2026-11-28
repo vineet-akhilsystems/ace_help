@@ -73,3 +73,30 @@ def test_load_reads_the_database_once_within_the_cache_time(monkeypatch, tmp_pat
     monkeypatch.setattr(ut, 'CACHE_SECONDS', 0)
     ut.load_user_tickets([])
     assert tools.CALLS == [5000, 5000]
+
+
+def test_new_tickets_from_the_assigned_list_are_added_to_the_database_ones(monkeypatch, tmp_path):
+    # The reporting database lags behind ACE: a ticket saved minutes ago is only in the scraped Assigned list.
+    package = tmp_path / 'ace_mcp' / 'ace'
+    package.mkdir(parents=True)
+    (package / '__init__.py').write_text('', encoding='utf-8')
+    (package / 'tools.py').write_text(
+        'def search_tickets(limit):\n'
+        "    return {'rows': [{'ASPL#': 'ASPL-174682', 'Description': 'Auto assign', 'Employee Name': 'Vineet Kukreti',"
+        " 'ASPL Status': 'Open'}]}\n", encoding='utf-8')
+    monkeypatch.setenv('ACE_MCP_PATH', str(tmp_path / 'ace_mcp'))
+    monkeypatch.setenv('ACE_ASSIGNEE', 'Vineet Kukreti')
+    monkeypatch.setattr(ut, '_cache', {})
+    monkeypatch.setattr(__import__('sys'), 'path', list(__import__('sys').path))
+    monkeypatch.delitem(__import__('sys').modules, 'ace', raising=False)
+    monkeypatch.delitem(__import__('sys').modules, 'ace.tools', raising=False)
+    scraped = [Ticket(ticket='ASPL-174682', description='Auto assign (scraped)', status='Open'),
+               Ticket(ticket='ASPL-175725', description='Pathway explorer study', status='Completed')]
+
+    tickets, warning = ut.load_user_tickets(scraped)
+
+    assert warning is None
+    assert [t.ticket for t in tickets] == ['ASPL-174682', 'ASPL-175725']
+    assert tickets[0].description == 'Auto assign'  # the database row wins for a ticket it has
+    again, _ = ut.load_user_tickets(scraped)  # cached database rows, still merged
+    assert [t.ticket for t in again] == ['ASPL-174682', 'ASPL-175725']

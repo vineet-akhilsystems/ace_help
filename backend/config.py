@@ -45,6 +45,11 @@ def save_setting(name: str, value: str, path=ROOT / '.env') -> None:
             os.environ[name] = value
 
 
+def timesheet_autosave() -> bool:
+    """True when the Fill button should also click Save in ACE (off unless the user switched it on)."""
+    return setting('ACE_TIMESHEET_AUTOSAVE').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
 # Child programs (git, AI helpers) open no console window when the app runs without one (desktop launcher).
 NO_WINDOW = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
 

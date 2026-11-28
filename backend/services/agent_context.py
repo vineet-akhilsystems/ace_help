@@ -159,6 +159,21 @@ def day_context(day: date, user_notes: str | None, fallback_tickets) -> dict:
     })
 
 
+def evidence_summary(context: dict) -> str | None:
+    """Names the real work evidence in a day context (browsing and recent documents don't count), or None."""
+    parts = []
+    if context.get('userNotes') or context.get('dailyNote'):
+        parts.append('notes')
+    counts = (
+        ('commit', 'commits', len(context.get('commits') or [])),
+        ('changed-file group', 'changed-file groups', len(context.get('files') or [])),
+        ('AI session', 'AI sessions', sum(1 for s in context.get('aiSessions') or [] if s.get('project'))),
+        ('meeting', 'meetings', len(context.get('meetings') or [])),
+        ('email', 'emails', sum(1 for e in context.get('emails') or [] if e.get('direction') == 'sent')))
+    parts += [f'{n} {one if n == 1 else many}' for one, many, n in counts if n]
+    return ', '.join(parts) or None
+
+
 def _collected(future) -> list:
     """Extra evidence is best effort: one failing collector gives an empty section, never a failed context."""
     try:

@@ -8,7 +8,7 @@ mode, day = sys.argv[1], sys.argv[2]
 base, headers = os.environ['ACE_BACKEND_URL'], {'X-ACE-Client': '1'}
 if mode == 'sleep':
     time.sleep(60)
-if mode in ('submit', 'silent', 'reject', 'invalid-shape', 'idle', 'loop', 'linger'):
+if mode in ('submit', 'silent', 'giveup', 'reject', 'invalid-shape', 'idle', 'loop', 'linger'):
     httpx.get(f'{base}/agent/context', params={'date': day}, headers=headers, timeout=30)
     httpx.post(f'{base}/agent/event', json={'message': 'Reading notes'}, headers=headers, timeout=30)
 if mode in ('submit', 'linger'):
@@ -30,5 +30,7 @@ if mode == 'invalid-shape':
     for _ in range(3):
         httpx.post(f'{base}/agent/submit', headers=headers, timeout=30, json={'date': day, 'tasks': [{}]})
     time.sleep(60)
+if mode == 'giveup':
+    print('I am blocked from reading the get_day_context output.', flush=True)
 if mode == 'fail':
     sys.exit(3)

@@ -441,6 +441,9 @@ input[type=date], input[type=time], select {
   height: 100%;
   min-height: 0;
   margin: 0;
+  /* Never squeezed by a panel below it (e.g. "In ACE" results): shrinking it let the ticket list spill out
+     under that panel. The column scrolls instead. */
+  flex-shrink: 0;
 }
 
 .preview-top-bar {
@@ -621,6 +624,9 @@ input[type=date], input[type=time], select {
 .task-bottom select {
   font-size: 10px;
   padding: 4px 6px;
+  /* Options carry the ticket's description; the closed box stays one tidy line. */
+  width: min(460px, 60vw);
+  text-overflow: ellipsis;
 }
 
 .counter, .match-reason {

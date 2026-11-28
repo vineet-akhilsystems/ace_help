@@ -159,3 +159,23 @@ it('autoSaveIssues reports a missing option so nothing is saved', () => {
   expect(autoSaveIssues([task], options)).toEqual(['Task 1: choose Module.']);
   expect(autoSaveIssues([{...task, module:'Augastam ai', done:null}], options)).toEqual(['Task 1: answer "Have you completed this?"']);
 });
+import {ticketOptions} from './plan';
+describe('ticket choices',()=>{
+  const tickets=[{ticket:'ASPL-174682',description:'I built a face recognition proof of concept based on the existing patient registration flow and checked it.',status:'Completed'},
+    {ticket:'ASPL-175450',description:'Kept the clinical dashboard reachable through a public tunnel.',status:'Open'}];
+  it('labels each ticket with its number, status and a short description',()=>{
+    const [first,second]=ticketOptions('',tickets);
+    expect(first.value).toBe('ASPL-174682');
+    expect(first.label.startsWith('ASPL-174682 · Completed · I built a face recognition')).toBe(true);
+    expect(first.label.length).toBeLessThanOrEqual(110);
+    expect(first.label.endsWith('…')).toBe(true);
+    expect(first.title).toBe(tickets[0].description);
+    expect(second.label).toBe('ASPL-175450 · Open · Kept the clinical dashboard reachable through a public tunnel.');
+  });
+  it('keeps a chosen ticket that is not in the list, once, first',()=>{
+    const options=ticketOptions('ASPL-170000',tickets);
+    expect(options.map(o=>o.value)).toEqual(['ASPL-170000','ASPL-174682','ASPL-175450']);
+    expect(options[0].label).toBe('ASPL-170000');
+    expect(ticketOptions('ASPL-175450',tickets).map(o=>o.value)).toEqual(['ASPL-174682','ASPL-175450']);
+  });
+});

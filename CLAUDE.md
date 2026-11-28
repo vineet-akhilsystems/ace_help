@@ -53,7 +53,7 @@ reads them with `streamEvents` in `frontend/src/api.js`).
   status reads. Login state is cached in `runtime/storage_state.json`; ACE's login form has to be submitted twice.
   `session.lock` serialises all ACE work.
 - `app_timesheet.py` — Daily Task Report (`/TimeSheet/TimeSheet.aspx?Mpg=P3`): fills rows, verifies the grid, keeps
-  one tab per date, **never saves**. After filling, removes ACE's unsaved zero-length rows (`hdnRowId=0`,
+  one tab per date, saves a day only with `ACE_TIMESHEET_AUTOSAVE` on, after a verified fill (otherwise the user saves). After filling, removes ACE's unsaved zero-length rows (`hdnRowId=0`,
   start == end, total 00:00; `remove_injected`; saved rows are never touched). Also scrapes the user's Assigned tickets (`tickets()`, cached in
   `runtime/tickets_cache.json`).
 - `app_tasks.py` — ACE New Task form (`/Tasks/TaskPageN.aspx?Mpg=P171`, field ids prefixed `T =
@@ -102,7 +102,7 @@ keep new logic there rather than in components.
 
 ## Rules that must hold
 
-- **Timesheets are never saved by the app.** The user saves each day in ACE.
+- **Timesheets are saved by the app only when the user turns on `ACE_TIMESHEET_AUTOSAVE`** (Settings → Save timesheets in ACE automatically; asked for by the user on 2026-11-28). It saves a day only after every filled row was verified and ACE's zero-length rows were removed, then re-reads the date to confirm; otherwise the user saves each day in ACE.
 - **ACE tickets are saved only** for drafts the user reviewed, ticked, and sent with "Create selected in ACE"
   (`/tasks/create`); "Fill only" (`/tasks/fill`) never saves. Every fill/save is appended to `runtime/audit.jsonl`.
   Exception, asked for by the user on 2026-11-25: Timesheet → "Create & save tickets" saves the drafts for untagged

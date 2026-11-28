@@ -19,7 +19,7 @@ delete files, and never try to open ACE.
    - `userNotes` (what the user typed or said) and `dailyNote` (their own note for the day) are the most trusted.
      Every item there is a real task, including meetings, reviews and guiding colleagues. If the notes already
      explain the day's tasks, draft directly; do not browse unrelated projects to add detail.
-   - `aiSessions` are the user's own requests to AI coding assistants (Claude, Codex, Antigravity) that day, per
+   - `aiSessions` are the user's own requests to AI coding assistants (Claude, Codex, Antigravity, OpenCode, Kiro, Gemini CLI) that day, per
      project, with a session `title` and times. They show what the user was working on, including debugging,
      research and investigation that left no commit. A request is not proof it was finished: say "worked on" or
      "investigated" unless commits, files or later prompts show it was done. Times marked "(after midnight)" are

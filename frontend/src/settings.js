@@ -21,11 +21,11 @@ export function settingsProblems(form, passwordSaved) {
 export function settingsPayload(form) {
   return {username: form.username.trim(), password: form.password, name: form.name.trim(),
     gitAuthor: form.gitAuthor.trim(), sources: form.sources, folders: form.folders, agent: form.agent,
-    speechKey: form.speechKey.trim()};
+    speechKey: form.speechKey.trim(), autoSave: !!form.autoSave};
 }
 
 export function formFrom(settings) {
   return {username: settings.username || '', password: '', name: settings.name || '',
     gitAuthor: settings.gitAuthor || '', folders: settings.folders || [], agent: settings.agent || '',
-    sources: (settings.sources || []).filter(s => s.on && s.available).map(s => s.id), speechKey: ''};
+    sources: (settings.sources || []).filter(s => s.on && s.available).map(s => s.id), speechKey: '', autoSave: !!settings.autoSave};
 }

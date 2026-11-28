@@ -1,8 +1,8 @@
 """Extra evidence of a day's work beyond files and commits: AI coding sessions, email, browser history and
 recently opened documents. Every collector is best effort: a missing or unreadable source gives an empty list.
 
-Turn sources off with AGENT_CONTEXT_SOURCES (comma list of claude, codex, antigravity, email, calendar, browser, edge,
-recent; the Settings tab writes it).
+Turn sources off with AGENT_CONTEXT_SOURCES (comma list of claude, codex, antigravity, opencode, kiro, gemini, email,
+calendar, browser, edge, recent; the Settings tab writes it).
 """
 import asyncio
 import json
@@ -13,12 +13,13 @@ import sqlite3
 import tempfile
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from backend.config import ROOT, setting
 from backend.services.safe_fs import is_excluded
 
-SOURCES = ('claude', 'codex', 'antigravity', 'email', 'calendar', 'browser', 'edge', 'recent')
+SOURCES = ('claude', 'codex', 'antigravity', 'opencode', 'kiro', 'gemini', 'email', 'calendar', 'browser', 'edge',
+           'recent')
 HOME = Path(os.path.expanduser('~'))
 PROMPT_CHARS = 300
 PROMPTS_PER_SESSION = 8
@@ -28,7 +29,7 @@ OWN_RUN = re.compile(r'^Draft my ACE timesheet', re.I)
 # This assistant is never the user's work, even when a prompt from another folder mentions it.
 THIS_APP = re.compile(r'[ _-]?'.join(map(re.escape, re.split(r'[ _-]+', ROOT.name))) + r'|\bACE (timesheet )?assistant\b',
                       re.I)
-HARNESS = re.compile(r'^\s*(<(environment_context|user_instructions|permissions|system-reminder|local-command|'
+HARNESS = re.compile(r'^\s*(<(environment_context|session_context|user_instructions|permissions|system-reminder|local-command|'
                      r'command-message|INSTRUCTIONS|task-notification|bash-|tool_use_error)|# AGENTS\.md|Base directory for this skill|Caveat:)', re.I)
 # Group 1 (kept) is the label; the value after it is hidden. A value follows a label after ":" / "=" / "is", or, with
 # only a space, when it looks like a secret (has a digit or symbol), so "password reset flow" stays readable.
@@ -62,8 +63,11 @@ def available(source: str) -> bool:
         return email_python().exists() or outlook_installed()
     if source == 'calendar':
         return outlook_installed()
+    if source == 'antigravity':
+        return any(folder.exists() for folder in ANTIGRAVITY)
     return {'claude': HOME / '.claude' / 'projects', 'codex': HOME / '.codex' / 'sessions',
-            'antigravity': HOME / '.gemini' / 'antigravity' / 'conversations',
+            'opencode': HOME / '.local' / 'share' / 'opencode' / 'opencode.db', 'kiro': HOME / '.kiro' / 'sessions',
+            'gemini': HOME / '.gemini' / 'tmp',
             'browser': BROWSERS['browser'], 'edge': BROWSERS['edge'],
             'recent': HOME / 'AppData' / 'Roaming' / 'Microsoft' / 'Windows' / 'Recent'}[source].exists()
 
@@ -268,19 +272,46 @@ def _proto_seconds(data: bytes) -> int | None:
 
 
 ANTIGRAVITY_USER_STEP = 14
+# The Antigravity IDE and the Antigravity CLI (agy) keep conversations in the same database format.
+ANTIGRAVITY = (HOME / '.gemini' / 'antigravity' / 'conversations', HOME / '.gemini' / 'antigravity-cli' / 'conversations')
 
 
-def antigravity_sessions(day: date, base: Path | None = None) -> list[dict]:
-    """Antigravity conversations: the user's typed requests (step type 14) on that day."""
-    base = base or HOME / '.gemini' / 'antigravity' / 'conversations'
+def _longest_text(strings: list[str]) -> str | None:
+    """The user's text among a step's strings. A nested message also decodes as '\\n' + a length byte + the text,
+    so a string that is just another one with a short prefix is dropped."""
+    words = [s for s in strings if ' ' in s and not re.fullmatch(r'[\w-]{36}', s)]
+
+    def framed(s: str) -> bool:  # tag byte + one-byte length + another string
+        raw = s.encode()
+        return len(raw) > 2 and raw[1] == len(raw) - 2 and raw[2:].decode(errors='replace') in words
+    words = [s for s in words if not framed(s)]
+    return max(words, key=len) if words else None
+
+
+def _antigravity_workspace(db) -> str:
+    try:
+        rows = db.execute('select data from trajectory_metadata_blob').fetchall()
+    except sqlite3.Error:  # the IDE's older databases have no workspace
+        return ''
+    for (data,) in rows:
+        for text in _strings(data or b''):
+            if text.startswith('file:///'):
+                return unquote(text[len('file:///'):]).replace('/', os.sep)
+    return ''
+
+
+def antigravity_sessions(day: date, base: Path | list[Path] | None = None) -> list[dict]:
+    """Antigravity IDE and CLI conversations: the user's typed requests (step type 14) on that day."""
+    bases = [base] if isinstance(base, Path) else (base or ANTIGRAVITY)
     sessions = []
-    for path in _recent_files(base, '*.db', day):
+    for path in (p for folder in bases for p in _recent_files(folder, '*.db', day)):
         prompts = []
         try:
             db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
             try:
                 rows = db.execute('select metadata, step_payload from steps where step_type = ?',
                                   (ANTIGRAVITY_USER_STEP,)).fetchall()
+                cwd = _antigravity_workspace(db)
             finally:
                 db.close()
         except sqlite3.Error:
@@ -290,19 +321,126 @@ def antigravity_sessions(day: date, base: Path | None = None) -> list[dict]:
             if seconds is None:
                 continue
             when = datetime.fromtimestamp(seconds)
-            words = [s for s in _strings(payload or b'') if ' ' in s and not re.fullmatch(r'[\w-]{36}', s)]
-            text = _prompt(max(words, key=len)) if words else None
+            text = _longest_text(list(_strings(payload or b'')))
+            text = _prompt(text) if text else None
             if work_day(when) == day and text:
                 prompts.append((when, text))
-        if prompts:
-            sessions.append(_session('Antigravity', '', None, prompts, day))
+        if prompts and _own_folder(cwd):
+            sessions.append(_session('Antigravity', cwd, None, prompts, day))
+    return sessions
+
+
+def _day_bounds_ms(day: date) -> tuple[int, int]:
+    start = datetime.combine(day, time(DAY_START_HOUR))
+    return int(start.timestamp() * 1000), int((start + timedelta(days=1)).timestamp() * 1000)
+
+
+def opencode_sessions(day: date, db_path: Path | None = None) -> list[dict]:
+    """OpenCode sessions: the user's typed text in top-level sessions (subagent sessions are the model's own)."""
+    db_path = db_path or HOME / '.local' / 'share' / 'opencode' / 'opencode.db'
+    if not db_path.exists():
+        return []
+    try:
+        db = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
+        try:
+            rows = db.execute(
+                "select s.id, s.directory, s.title, p.time_created, p.data from part p "
+                "join message m on m.id = p.message_id join session s on s.id = p.session_id "
+                "where s.parent_id is null and json_extract(m.data, '$.role') = 'user' "
+                "and p.time_created >= ? and p.time_created < ? order by p.time_created", _day_bounds_ms(day)).fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+    found = {}
+    for session, cwd, title, created, data in rows:
+        try:
+            part = json.loads(data)
+        except ValueError:
+            continue
+        text = _prompt(part.get('text') or '') if part.get('type') == 'text' and not part.get('synthetic') else None
+        if text:
+            found.setdefault(session, (cwd, title, []))[2].append((datetime.fromtimestamp(created / 1000), text))
+    title_of = lambda title: None if not title or title.startswith('New session') else title
+    return [_session('OpenCode', cwd, title_of(title), prompts, day)
+            for cwd, title, prompts in found.values() if _own_folder(cwd)]
+
+
+def kiro_sessions(day: date, base: Path | None = None) -> list[dict]:
+    """Kiro IDE chat sessions: the user's messages, with the session's workspace and title."""
+    base = base or HOME / '.kiro' / 'sessions'
+    sessions = []
+    for path in _recent_files(base, '*/sess_*/messages.jsonl', day):
+        try:
+            meta = json.loads((path.parent / 'session.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            meta = {}
+        cwd = ((meta.get('workspacePaths') or meta.get('rootPaths') or ['']) + [''])[0] or ''
+        prompts = []
+        try:
+            with path.open(encoding='utf-8', errors='replace') as handle:
+                for line in handle:
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue
+                    payload = entry.get('payload') or {}
+                    if payload.get('type') != 'user':
+                        continue
+                    when = _local(entry.get('timestamp'))
+                    text = _prompt(_user_text(payload.get('content')))
+                    if when and work_day(when) == day and text:
+                        prompts.append((when, text))
+        except OSError:
+            continue
+        if prompts and _own_folder(cwd):
+            sessions.append(_session('Kiro', cwd, meta.get('title'), prompts, day))
+    return sessions
+
+
+def gemini_sessions(day: date, base: Path | None = None) -> list[dict]:
+    """Gemini CLI chats (~/.gemini/tmp/<project>/chats): the user's messages, by message id (logs repeat them)."""
+    base = base or HOME / '.gemini' / 'tmp'
+    sessions = []
+    for path in [*_recent_files(base, '*/chats/*.jsonl', day), *_recent_files(base, '*/chats/*.json', day)]:
+        try:
+            cwd = (path.parent.parent / '.project_root').read_text(encoding='utf-8').strip()
+        except OSError:
+            cwd = ''
+        messages = {}
+        try:
+            raw = path.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            continue
+        lines = [raw] if path.suffix == '.json' else raw.splitlines()
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            for message in [entry, *((entry.get('$set') or {}).get('messages') or []), *(entry.get('messages') or [])]:
+                if isinstance(message, dict) and message.get('type') == 'user':
+                    messages[message.get('id') or len(messages)] = message
+        prompts = []
+        for message in messages.values():
+            content = message.get('content')
+            text = ' '.join(c.get('text', '') for c in content if isinstance(c, dict)) if isinstance(content, list) \
+                else content if isinstance(content, str) else ''
+            when, text = _local(message.get('timestamp')), _prompt(text)
+            if when and work_day(when) == day and text:
+                prompts.append((when, text))
+        if prompts and _own_folder(cwd):
+            sessions.append(_session('Gemini CLI', cwd, None, prompts, day))
     return sessions
 
 
 def ai_sessions(day: date) -> list[dict]:
     found = []
     for source, collect in (('claude', claude_sessions), ('codex', codex_sessions),
-                            ('antigravity', antigravity_sessions)):
+                            ('antigravity', antigravity_sessions), ('opencode', opencode_sessions),
+                            ('kiro', kiro_sessions), ('gemini', gemini_sessions)):
         if enabled(source):
             try:
                 found += collect(day)

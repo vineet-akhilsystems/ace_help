@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Callable
 from backend.config import NO_WINDOW, ROOT, RUNTIME, setting
 from backend.services import agent_drafts
+from backend.services.agent_context import evidence_summary
 from backend.services.agent_drafts import ActiveRun
 from backend.services.providers import ProviderError
 from backend.services.safe_fs import scan_root
@@ -75,7 +76,8 @@ def available_agents() -> list[dict]:
 def agent_prompt(day: date) -> str:
     return (f'Draft my ACE timesheet for {day.isoformat()}. First call the get_day_context tool of the ace-timesheet '
             f'MCP server for that date and follow the instructions it returns exactly. Use only the ace-timesheet '
-            f'tools. Call get_day_context once; use notes directly when sufficient. Make at most 10 additional '
+            f'tools. Call get_day_context once; if its result is saved to a file, read that file with the '
+            f'ace-timesheet read_file tool in pieces, passing the nextOffset it returns until it is null.Use notes directly when sufficient. Make at most 10 additional '
             f'reads, never repeat an identical tool call, and finish by calling submit_draft. '
             f'Fix a rejected draft at most twice. If there is no evidence, reply No work found for {day.isoformat()}.')
 
@@ -132,12 +134,16 @@ async def _watch_cli(proc, run: ActiveRun, on_progress, label: str):
     """Drain both pipes continuously; observe lifecycle metadata, never persist source text."""
     seen = set()
 
-    def observe(line):
+    def observe(line, is_stdout=False):
         try:
             event = json.loads(line)
         except (ValueError, UnicodeError):
-            return
+            event = None
         if not isinstance(event, dict):
+            if is_stdout:
+                text = line.decode('utf-8', errors='replace').strip()
+                if text:
+                    run.last_output = (run.last_output + ' ' + text).strip()[-400:]
             return
         item = event.get('item') or {}
         if not isinstance(item, dict) or item.get('type') != 'mcp_tool_call':
@@ -151,25 +157,25 @@ async def _watch_cli(proc, run: ActiveRun, on_progress, label: str):
         run.cli_tool_status = str(item.get('status', event.get('type')))[:50]
         on_progress(f'{label}: {run.cli_tool} {run.cli_tool_status}', None, 'ai')
 
-    async def drain(stream):
+    async def drain(stream, is_stdout):
         pending = b''
         while chunk := await stream.read(8192):
             pending += chunk
             while b'\n' in pending:
                 line, pending = pending.split(b'\n', 1)
-                observe(line)
+                observe(line, is_stdout)
             # Bound memory even for a provider emitting huge, non-JSON text.
             if len(pending) > 1_000_000:
                 pending = b''
         if pending:
-            observe(pending)
+            observe(pending, is_stdout)
 
-    await asyncio.gather(drain(proc.stdout), drain(proc.stderr))
+    await asyncio.gather(drain(proc.stdout, True), drain(proc.stderr, False))
     await proc.wait()
 
 
 async def run_for_day(agent: str, day: date, notes: str, on_progress, base_url: str | None = None,
-                      timeout: float | None = None):
+                      timeout: float | None = None, shared_notes: bool = False):
     recipe = RECIPES[agent]
     exe = shutil.which(recipe.exe)
     if not exe:
@@ -214,7 +220,7 @@ async def run_for_day(agent: str, day: date, notes: str, on_progress, base_url: 
                                     'to prevent a loop. Try another agent or provide more specific notes.')
             if clock() > deadline:
                 raise ProviderError(f'{recipe.label} took longer than {timeout / 60:g} minutes and was stopped. '
-                                    'No automatic retry was started. Try shorter notes or another agent.')
+                                    'Try shorter notes or another agent.')
             if not run.context_seen and clock() - started > startup_timeout:
                 raise ProviderError(f'{recipe.label} did not load the day context within {startup_timeout:g} seconds '
                                     'and was stopped. Check its login and MCP setup, or pick another agent.')
@@ -232,7 +238,7 @@ async def run_for_day(agent: str, day: date, notes: str, on_progress, base_url: 
             return run.plan
         if run.rejects >= MAX_REJECTS:
             _kill(proc)
-            raise ProviderError(f"Your agent's draft was rejected {MAX_REJECTS} times: " + '; '.join(run.last_errors))
+            raise ProviderError(f"{recipe.label}'s draft was rejected {MAX_REJECTS} times: " +'; '.join(run.last_errors))
         if not run.context_seen:
             if proc.returncode:
                 raise ProviderError(f'{recipe.label} stopped with an error. Check it is logged in, or pick another agent.')
@@ -240,7 +246,16 @@ async def run_for_day(agent: str, day: date, notes: str, on_progress, base_url: 
         if proc.returncode:
             raise ProviderError(f'{recipe.label} stopped with an error. Check it is logged in, or pick another agent.')
         if run.rejects:
-            raise ProviderError(f"Your agent's draft was not accepted: " + '; '.join(run.last_errors))
+            raise ProviderError(f"{recipe.label}'s draft was not accepted: " +'; '.join(run.last_errors))
+        context = run.context or {}
+        # On a day off, on leave or already filled the agent is told to stop without a draft; that is no failure.
+        if shared_notes:
+            context = {key: value for key, value in context.items() if key != 'userNotes'}
+        summary = (evidence_summary(context) if context.get('isWorkingDay') and not context.get('alreadyFilled')
+                   and not context.get('onLeave') else None)
+        if summary is not None:
+            raise ProviderError(f'{recipe.label} finished without a draft although the day has work ({summary}).'
+                                + (f' Its last message: {run.last_output}' if run.last_output else ''))
         return None
     finally:
         agent_drafts.current = None
@@ -252,3 +267,35 @@ async def run_for_day(agent: str, day: date, notes: str, on_progress, base_url: 
             except asyncio.TimeoutError:
                 waiter.cancel()
                 await asyncio.gather(waiter, return_exceptions=True)
+
+
+async def draft_with_fallback(agent: str, day: date, notes: str, on_progress, base_url: str | None = None,
+                              others: list[str] | None = None, demoted: set[str] | None = None,
+                              shared_notes: bool = False):
+    """Run the chosen agent; if it fails, try the other installed, verified agents, one each.
+
+    `demoted` is shared by the days of one stream: an agent that failed goes to the end of the order until it works."""
+    if others is None:
+        others = [a['id'] for a in available_agents() if a['installed'] and a['verified'] and a['id'] != agent]
+    order = [agent, *[o for o in others if o != agent]]
+    if demoted:
+        order = [a for a in order if a not in demoted] + [a for a in order if a in demoted]
+
+    def label(a: str) -> str:
+        return RECIPES[a].label if a in RECIPES else a
+
+    reasons = []
+    for index, current in enumerate(order):
+        try:
+            result = await run_for_day(current, day, notes, on_progress, base_url=base_url,
+                                       shared_notes=shared_notes)
+            if demoted is not None:
+                demoted.discard(current)
+            return result
+        except ProviderError as error:
+            reasons.append(str(error))
+            if demoted is not None:
+                demoted.add(current)
+            if index + 1 < len(order):
+                on_progress(f'{label(current)} failed: {error} Trying {label(order[index + 1])}.', None, 'info')
+    raise ProviderError('All agents failed: ' + ' | '.join(reasons))

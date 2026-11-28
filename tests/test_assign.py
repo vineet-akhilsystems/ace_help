@@ -45,7 +45,9 @@ def test_ticket_number_goes_only_into_an_empty_ticket_cell(tmp_path):
 
 # ---------- ACE account ----------
 
-def test_each_ticket_can_name_its_own_assignee():
+def test_each_ticket_can_name_its_own_assignee(monkeypatch, tmp_path):
+    from backend import app_tasks
+    monkeypatch.setattr(app_tasks, 'RUNTIME', tmp_path)  # never the real runtime/tasks_saved.json
     creator = TaskCreator(session=None)
     assert creator.assignee_for(TaskDraft(**DRAFT)) == 'Vineet Kukreti'
     assert creator.assignee_for(TaskDraft(**{**DRAFT, 'assignTo': ''})) == creator.assignee
@@ -89,7 +91,13 @@ class FakeCreator:
     def __init__(self):
         self.calls, self.sent, self.next = [], [SentTicket(ticket='ASPL-100000', description='old')], 190001
 
-    async def fill(self, drafts, save=False, proceed=None, close_saved=False):
+    def record_number(self, description, ticket, assignee=None):
+        pass
+
+    def assignee_for(self, draft):
+        return draft.assignTo
+
+    async def fill(self, drafts, save=False, proceed=None, close_saved=False, known=(), match_assignee=False):
         self.calls.append((drafts, save))
         tasks = []
         for i, d in enumerate(drafts, start=1):
@@ -169,6 +177,77 @@ def test_a_failed_sheet_write_is_retried_without_a_new_ticket(service):
     assert record['written'] == ['Written to row 2.'] and record['created'] == []
     assert len(service.creator.calls) == 1
     assert list(read_json(service.ledger_file, {}).values())[0]['written'] is True
+
+
+def test_a_row_whose_description_already_has_a_ticket_gets_that_number(service, monkeypatch, tmp_path):
+    from backend import app_tasks
+    monkeypatch.setattr(app_tasks, 'RUNTIME', tmp_path)
+    creator = TaskCreator(session=type('S', (), {'lock': asyncio.Lock()})())  # the real guard; no ACE page is opened
+    service.creator = creator
+    ticket = ticket_for(service, 2)
+    creator.remember_saved('earlier', {'status': 'saved', 'ticket': 'ASPL-175450', 'assignee': 'Gaurav Bagouli',
+                                       'descriptionKey': app_tasks.description_key(ticket.draft.description)})
+
+    async def sent(session):
+        return []
+    monkeypatch.setattr(app_assign, 'sent_tickets', sent)
+    request = AssignRequest(tickets=[ticket], settings=AssignSettings(), save=True)
+    task = asyncio.run(service.create(request))['tasks'][0]
+    assert (task['status'], task['ticket'], task['sheet']) == ('duplicate', 'ASPL-175450', 'Written to row 2.')
+    assert [w['value'] for w in service.excel.writes[0][1]] == ['ASPL-175450']
+    [entry] = read_json(service.ledger_file, {}).values()
+    assert (entry['status'], entry['ticket'], entry['written']) == ('duplicate', 'ASPL-175450', True)
+    with pytest.raises(ValueError, match='already got ASPL-175450'):
+        asyncio.run(service.create(request))
+    record = asyncio.run(service.run_once('manual', everything=True))
+    assert (record['created'], record['failed']) == ([], [])
+
+
+def real_creator(service, monkeypatch, tmp_path, sent=()):
+    """The real TaskCreator guard with ACE faked: no number on Save; each saved ticket then shows in the Sent list."""
+    from tests.test_tasks import stub_creator
+    creator, saves = stub_creator(monkeypatch, tmp_path, first=None)
+
+    async def fill_page(page, d):
+        page.draft = d
+    monkeypatch.setattr(creator, 'fill_page', fill_page)
+    service.creator = creator
+
+    async def sent_list(session):
+        return [*sent, *(SentTicket(ticket=f'ASPL-{190001 + i}', description=p.draft.description, assignedTo=p.draft.assignTo)
+                         for i, p in enumerate(saves))]
+    monkeypatch.setattr(app_assign, 'sent_tickets', sent_list)
+    return saves
+
+
+def test_same_description_for_two_people_gets_two_tickets(service, monkeypatch, tmp_path):
+    saves = real_creator(service, monkeypatch, tmp_path)
+    service.excel.data = make_xlsx([HEADER, (2, bug()), (3, bug(Page='Billing', **{'Assigned to': 'Naveen'}))])
+    record = asyncio.run(service.run_once('manual', everything=True))
+    # Both are created. Their numbers stay unknown: the Sent list shows two tickets with this description, and
+    # match_new_tickets only links a description that matches exactly one ticket.
+    assert [c['row'] for c in record['created']] == [2, 3] and record['duplicate'] == []
+    assert len(saves) == 2
+
+
+def test_a_duplicate_in_the_same_batch_gets_the_number_found_for_it(service, monkeypatch, tmp_path):
+    saves = real_creator(service, monkeypatch, tmp_path)
+    service.excel.data = make_xlsx([HEADER, (2, bug()), (3, bug(Page='Registration again'))])
+    record = asyncio.run(service.run_once('manual', everything=True))
+    assert [(c['row'], c['ticket']) for c in record['created']] == [(2, 'ASPL-190001')]
+    assert [(c['row'], c['ticket'], c['sheet']) for c in record['duplicate']] == [(3, 'ASPL-190001', 'Written to row 3.')]
+    assert record['failed'] == [] and len(saves) == 1
+    assert sorted(w['cell'] + '=' + w['value'] for _, ws in service.excel.writes for w in ws) == ['K2=ASPL-190001', 'K3=ASPL-190001']
+    entries = sorted((e['row'], e['status'], e['ticket']) for e in read_json(service.ledger_file, {}).values())
+    assert entries == [(2, 'saved', 'ASPL-190001'), (3, 'duplicate', 'ASPL-190001')]
+
+
+def test_a_ticket_in_the_sent_list_for_the_same_person_is_not_created_again(service, monkeypatch, tmp_path):
+    description = ticket_for(service, 2).draft.description
+    saves = real_creator(service, monkeypatch, tmp_path, sent=[
+        SentTicket(ticket='ASPL-175480', description=description, assignedTo='Gaurav Bagouli')])
+    task = asyncio.run(service.create(AssignRequest(tickets=[ticket_for(service, 2)], settings=AssignSettings(), save=True)))['tasks'][0]
+    assert (task['status'], task['ticket'], task['sheet']) == ('duplicate', 'ASPL-175480', 'Written to row 2.') and saves == []
 
 
 def test_auto_run_only_takes_rows_added_after_switch_on_and_holds_unclear_ones(service):

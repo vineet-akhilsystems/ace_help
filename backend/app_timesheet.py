@@ -163,6 +163,7 @@ class Timesheets:
         self.session = session
         self.drafts = {}
         self.shown = {}  # date -> open tab showing a day that already had entries
+        self.unconfirmed = set()  # dates whose Save click was not confirmed: never clicked again
         self.ticket_cache = None  # None = never loaded; [] = loaded, none assigned
         self.load_cached_tickets()
 
@@ -205,20 +206,28 @@ class Timesheets:
         if await self.report_date(page) != day:
             raise PortalError('The ACE report date changed. Filling stopped.')
 
-    def audit(self, plan, event, rows, detail=''):
+    def audit(self, plan, event, rows, detail='', submitted=False):
         record = {'at': datetime.now(timezone.utc).isoformat(), 'event': event,
                   'plan': plan.model_dump(mode='json'), 'observedRows': rows, 'detail': detail,
-                  'submitted': False}
+                  'submitted': submitted}
         with (RUNTIME / 'audit.jsonl').open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + '\n')
 
-    async def injected_rows(self, page):
-        # ACE adds unsaved zero-length rows (hdnRowId 0, start == end, 00:00) on every load of a day.
-        rows = await page.locator('#' + PREFIX + 'gvEntries tr').evaluate_all('''rows => rows
+    async def row_details(self, page):
+        return await page.locator('#' + PREFIX + 'gvEntries tr').evaluate_all('''rows => rows
             .filter(r => r.querySelector('td') && !r.querySelector('th'))
             .map(r => ({rowId: r.querySelector('[id$="_hdnRowId"]')?.value ?? null,
                         cells: Array.from(r.children).map(c => c.innerText),
                         remove: r.querySelector('[id$="_lbtnRemove"]')?.id ?? null}))''')
+
+    async def saved_row_ids(self, page):
+        """hdnRowIds of the rows grid() counts that ACE has already saved (zero-length rows are left out)."""
+        return [row['rowId'] for row in await self.row_details(page)
+                if row['rowId'] not in (None, '0') and len(row['cells']) == 11 and parse_grid([row['cells']])]
+
+    async def injected_rows(self, page):
+        # ACE adds unsaved zero-length rows (hdnRowId 0, start == end, 00:00) on every load of a day.
+        rows = await self.row_details(page)
         found = []
         for row in rows:
             cells = row['cells']
@@ -254,7 +263,67 @@ class Timesheets:
             self.audit(plan, 'removed_injected', await self.grid(page), f'{removed} zero-length row(s)')
         return removed
 
-    async def fill_one(self, plan):
+    async def save_day(self, page, plan, expected):
+        """Click Save on a day whose fill passed every check, then confirm on a fresh page that ACE kept the plan's rows.
+
+        grid() already leaves out ACE's zero-length injected rows, so the fresh read compares real entries only."""
+        day = plan.date.isoformat()
+        await self.check_date(page, day)
+        before = await self.grid(page)
+        if len(before) != len(expected) or not prefix_matches(before, expected):
+            message = 'The ACE grid no longer matches this plan, so it was not saved. Review ACE.'
+            self.audit(plan, 'interrupted', before, message)
+            return {'date': day, 'status': 'interrupted', 'gridRows': before, 'message': message}
+        if await self.injected_rows(page):
+            message = 'ACE still shows a zero-length row; the day is filled but not saved. Remove it in ACE and click Save yourself.'
+            self.audit(plan, 'filled_not_saved', before, message)
+            return {'date': day, 'status': 'filled', 'gridRows': before, 'message': message}
+        if await self.saved_row_ids(page):
+            message = 'These rows are already saved in ACE, so Save was not clicked again.'
+            self.audit(plan, 'skipped_existing', before, message)
+            return {'date': day, 'status': 'skipped', 'gridRows': before, 'message': message}
+        self.audit(plan, 'before_save', before)
+        # Save may go through even if the re-read below fails: forget the draft tab first so a retry
+        # reads the day fresh instead of saving twice.
+        self.drafts.pop(day, None)
+        fresh = None
+        try:
+            button = page.locator('#' + PREFIX + 'btnSave')
+            if page.url.startswith('http'):
+                # Save is a full-page postback; wait for its response so settle() does not return early.
+                async with page.expect_response(
+                        lambda r: 'TimeSheet.aspx' in r.url and r.request.method == 'POST', timeout=60000):
+                    await dom_click(button)
+            else:
+                await dom_click(button)
+            await settle(page)
+            fresh = await self.session.background(PATH)
+            await set_report_date(fresh, day)
+            await self.check_date(fresh, day)
+            rows = await self.grid(fresh)
+        except (PortalError, PlaywrightError):
+            self.unconfirmed.add(day)
+            message = 'Save not confirmed: ACE could not be re-read after Save. Check the date in ACE.'
+            self.audit(plan, 'save_unconfirmed', before, message, submitted=True)
+            return {'date': day, 'status': 'unconfirmed', 'gridRows': before, 'message': message}
+        finally:
+            if fresh is not None and fresh is not page:
+                try:
+                    if not fresh.is_closed():
+                        await fresh.close()
+                except Exception:
+                    pass
+        if len(rows) == len(expected) and prefix_matches(rows, expected):
+            self.audit(plan, 'saved', rows, submitted=True)
+            return {'date': day, 'status': 'saved', 'gridRows': rows,
+                    'message': f'Saved in ACE. ACE shows all {len(rows)} rows for this date.'}
+        self.unconfirmed.add(day)
+        message = (f'Save not confirmed: ACE shows {len(rows)} of {len(expected)} rows after Save. '
+                   'Check the date in ACE.')
+        self.audit(plan, 'save_unconfirmed', rows, message, submitted=True)
+        return {'date': day, 'status': 'unconfirmed', 'gridRows': rows, 'message': message}
+
+    async def fill_one(self, plan, save=False):
         plan = DayPlan.model_validate(plan.model_dump())
         day = plan.date.isoformat()
         fingerprint = hashlib.sha256(plan.model_dump_json().encode()).hexdigest()
@@ -340,6 +409,16 @@ class Timesheets:
                 await page.evaluate("() => { window.focus(); }")
             except Exception:
                 pass
+            if save and day in self.unconfirmed:
+                message = ('An earlier Save for this date was not confirmed, so the app did not click Save again. '
+                           'Check the date in ACE and save it yourself if needed.')
+                self.audit(plan, 'filled_not_saved', actual, message)
+                return {'date': day, 'status': 'filled', 'gridRows': actual,
+                        'screenshotUrl': '/screenshots/' + screenshot, 'message': message}
+            if save:
+                result = await self.save_day(page, plan, expected)
+                result['screenshotUrl'] = '/screenshots/' + screenshot
+                return result
             self.audit(plan, 'filled_not_saved', actual)
             if not tasks_to_add:
                 print(f"[ACE Assistant] [INFO] All {len(actual)} tasks already present in ACE draft grid for {day}.", flush=True)
@@ -356,15 +435,21 @@ class Timesheets:
             self.audit(plan, 'interrupted', actual, message)
             return {'date': day, 'status': 'interrupted', 'gridRows': actual, 'message': message}
 
-    async def fill(self, plans):
+    async def fill(self, plans, save=False):
         if len({p.date for p in plans}) != len(plans):
             raise ValueError('Duplicate dates in a fill request are not allowed.')
         async with self.session.lock:
             results = []
+            blocked = False  # after an unconfirmed Save, the remaining days are only filled
             for plan in plans:
-                result = await self.fill_one(plan)
+                result = await self.fill_one(plan, save=save and not blocked)
+                if blocked and result['status'] == 'filled':
+                    result['message'] = ("Not saved: an earlier day's Save could not be confirmed. "
+                                         'Check ACE, then save this day yourself.')
+                blocked = blocked or result['status'] == 'unconfirmed'
                 results.append(result)
-            return {'days': results, 'notStarted': [], 'saved': False}
+            return {'days': results, 'notStarted': [],
+                    'saved': bool(save and results and all(d['status'] == 'saved' for d in results))}
 
     async def tickets(self):
         async with self.session.lock:

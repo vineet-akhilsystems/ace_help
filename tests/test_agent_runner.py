@@ -77,6 +77,43 @@ def test_run_without_submit_reports_no_work(monkeypatch, tmp_path, backend):
     assert run(backend)[0] is None
 
 
+def test_run_without_draft_on_a_working_day_is_a_failure(monkeypatch, tmp_path, backend):
+    from backend import main
+    monkeypatch.setattr(main, 'agent_day_context', lambda day: {
+        'isWorkingDay': True, 'alreadyFilled': False, 'onLeave': False, 'commits': [{}], 'files': [{}]})
+    fake(monkeypatch, tmp_path, 'giveup')
+    with pytest.raises(ProviderError, match=r'Fake agent finished without a draft although the day has work '
+                                            r'\(1 commit, 1 changed-file group\)\. Its last message: I am blocked'):
+        run(backend)
+    fake(monkeypatch, tmp_path, 'silent')  # prints nothing: no "Its last message" part
+    with pytest.raises(ProviderError) as error:
+        run(backend)
+    assert 'Its last message' not in str(error.value)
+
+
+def test_shared_notes_alone_are_not_evidence(monkeypatch, tmp_path, backend):
+    from backend import main
+    from backend.services.agent_context import evidence_summary
+    context = {'isWorkingDay': True, 'alreadyFilled': False, 'onLeave': False, 'userNotes': 'shared range notes'}
+    monkeypatch.setattr(main, 'agent_day_context', lambda day: context)
+    fake(monkeypatch, tmp_path, 'giveup')
+    with pytest.raises(ProviderError, match='finished without a draft although the day has work \\(notes\\)'):
+        run(backend)
+    result = asyncio.run(ar.run_for_day('fake', DAY, 'x', lambda *a: None, base_url=backend, timeout=30,
+                                        shared_notes=True))
+    assert result is None
+    assert evidence_summary(context) == 'notes' and 'userNotes' in context
+
+
+@pytest.mark.parametrize('flags', [{'alreadyFilled': True}, {'isWorkingDay': False}, {'onLeave': True}])
+def test_run_without_draft_on_a_day_to_skip_is_not_a_failure(monkeypatch, tmp_path, backend, flags):
+    from backend import main
+    context = {'isWorkingDay': True, 'alreadyFilled': False, 'onLeave': False, 'commits': [{}], 'files': [{}], **flags}
+    monkeypatch.setattr(main, 'agent_day_context', lambda day: context)
+    fake(monkeypatch, tmp_path, 'giveup')
+    assert run(backend)[0] is None
+
+
 def test_never_reaching_tools_and_failures(monkeypatch, tmp_path, backend):
     fake(monkeypatch, tmp_path, 'none')
     with pytest.raises(ProviderError, match='did not reach the ACE tools'):
@@ -236,7 +273,64 @@ def test_draft_stream_returns_plans_and_no_work(monkeypatch, tmp_path, backend):
     fake(monkeypatch, tmp_path, 'silent')
     status, events = stream(backend, {'fromDate': '2026-10-27', 'toDate': None, 'agent': 'fake', 'notes': ''})
     assert events[-1]['plans'] == [] and events[-1]['noWork'] == ['2026-10-27']
+    assert events[-1]['failed'] == []
     assert any('No work found for 2026-10-27; dictate the day instead.' == e.get('step') for e in events)
+
+
+def test_fallback_tries_the_next_agent_and_reports_why(monkeypatch):
+    calls, steps = [], []
+
+    async def runner(agent, day, notes, on_progress, base_url=None, **kwargs):
+        calls.append(agent)
+        if agent == 'antigravity':
+            raise ProviderError('Antigravity finished without a draft although the day has work (1 commit).')
+        return 'PLAN'
+    monkeypatch.setattr(ar, 'run_for_day', runner)
+    result = asyncio.run(ar.draft_with_fallback('antigravity', DAY, '', lambda s, d=None, i=None: steps.append(s),
+                                                others=['claude', 'codex']))
+    assert result == 'PLAN' and calls == ['antigravity', 'claude']
+    assert any(s.startswith('Antigravity failed: Antigravity finished without a draft') and s.endswith(
+        'Trying Claude Code.') for s in steps)
+
+
+def test_fallback_raises_every_reason_when_all_fail(monkeypatch):
+    async def runner(agent, day, notes, on_progress, base_url=None, **kwargs):
+        raise ProviderError(f'{agent} broke')
+    monkeypatch.setattr(ar, 'run_for_day', runner)
+    with pytest.raises(ProviderError, match=r'^All agents failed: antigravity broke \| claude broke$'):
+        asyncio.run(ar.draft_with_fallback('antigravity', DAY, '', lambda *a: None, others=['claude']))
+
+
+def test_fallback_demotes_a_failed_agent_for_later_days(monkeypatch):
+    calls = []
+
+    async def runner(agent, day, notes, on_progress, base_url=None, **kwargs):
+        calls.append(agent)
+        if agent == 'antigravity':
+            raise ProviderError('antigravity broke')
+        return 'PLAN'
+    monkeypatch.setattr(ar, 'run_for_day', runner)
+    demoted = set()
+    for _ in range(2):
+        asyncio.run(ar.draft_with_fallback('antigravity', DAY, '', lambda *a: None, others=['claude'],
+                                           demoted=demoted))
+    assert calls == ['antigravity', 'claude', 'claude']
+    assert demoted == {'antigravity'}
+
+
+def test_draft_stream_keeps_going_after_a_failed_day(monkeypatch, tmp_path, backend):
+    from backend import main
+    monkeypatch.setattr(main, 'agent_day_context', lambda day: {
+        'isWorkingDay': True, 'alreadyFilled': False, 'onLeave': False, 'commits': [{}]})
+    fake(monkeypatch, tmp_path, 'giveup')
+    monkeypatch.setattr(ar, 'VERIFIED', {'fake'})
+    monkeypatch.setattr(ar, 'available_agents', lambda: [
+        {'id': 'fake', 'label': 'Fake', 'installed': True, 'verified': True}])
+    status, events = stream(backend, {'fromDate': '2026-10-27', 'toDate': '2026-10-28', 'agent': 'fake', 'notes': ''})
+    result = events[-1]
+    assert status == 200 and result['type'] == 'result' and result['noWork'] == []
+    assert [f['date'] for f in result['failed']] == ['2026-10-27', '2026-10-28']
+    assert 'finished without a draft' in result['failed'][0]['message']
 
 
 def test_agents_list_has_default_first(backend):

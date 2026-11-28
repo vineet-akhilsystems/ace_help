@@ -402,7 +402,13 @@ The app removes rows with `hdnRowId` exactly `0`, start == end and total `00:00`
 * What the server does on Save with an empty Effort, no Target Date or no assignee (no client validators). Not tested, because it would mean writing.
 * Exact text of the post-save message beyond "Saved" in `lbltaskMsg` and the content of `lblRefTicketNo` (from code only).
 * Page size of the Sent grid (only 7 rows existed); Mpg code of Employee Wise Report.
-* The rule for which tickets ACE injects as zero-length rows on a timesheet date, and whether `btnSave` persists them.
+* The rule for which tickets ACE injects as zero-length rows on a timesheet date. Whether `btnSave` persists them is
+  untested: the app removes them before Save (27/11 had 11 of them).
+* **Timesheet Save, observed once [O, 2026-11-28, date 27/11, saved at the user's request]:** after the 4 draft rows
+  were added and the 11 injected rows removed, `btnSave` posted back to `TimeSheet.aspx` and answered within ~3 s
+  (the app waits for that POST response). A fresh headless page for the same date then showed exactly the 4 rows with
+  real `hdnRowId` values, and the status scan read "Saved 09:10". Draft rows added with `btnAdd` had no real `hdnRowId`
+  (missing or `0`) before Save, since the app's "already saved" guard did not block the click. What ACE shows in the tab right after Save (message, date change) was not recorded.
 * Whether the Priority/Status `RadComboBox` postbacks fire on a real user click (selecting through the API sent no request).
 * Sent-grid ticket detail (its `Select` hangs). Whether Assigned `Select` has server side effects (no visible change was seen).
 * Time Sheet Approval (P230), Client Issues/New Requirement (P216) and the report pages were only listed, not inspected.

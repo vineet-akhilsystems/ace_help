@@ -216,3 +216,13 @@ def test_one_failing_collector_does_not_break_the_day_context(monkeypatch, tmp_p
     monkeypatch.setattr(work_context, 'browser_history', lambda day: [{'site': 's', 'title': 't', 'visits': 1}])
     context = ac.day_context(date(2026, 10, 26), None, [])
     assert context['emails'] == [] and context['browsing'][0]['site'] == 's'
+
+
+def test_evidence_summary_counts_real_work_only():
+    from backend.services.agent_context import evidence_summary
+    assert evidence_summary({'browsing': [{'title': 'x'}], 'recentDocuments': [{'name': 'y'}],
+                             'aiSessions': [{'project': None}], 'commits': [], 'files': []}) is None
+    summary = evidence_summary({'userNotes': 'met the team', 'commits': [{}, {}], 'files': [{}],
+                                'aiSessions': [{'project': 'billing'}, {'project': None}],
+                                'emails': [{'direction': 'sent'}, {'direction': 'received'}], 'meetings': []})
+    assert summary == 'notes, 2 commits, 1 changed-file group, 1 AI session, 1 email'

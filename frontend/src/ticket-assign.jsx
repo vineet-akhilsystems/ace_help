@@ -61,7 +61,7 @@ function MappingTable({target, rows, saved, keyOf, autoOf, choices, skip, none, 
   };
   const options = current => <>
     {current && current !== SKIP && !choices.includes(current) && <option value={current}>{current} (not in ACE)</option>}
-    {choices.map(c => <option key={c} value={c}>{c}</option>)}
+    {[...new Set(choices)].map(c => <option key={c} value={c}>{c}</option>)}
     {skip && <option value={SKIP}>Skip these rows</option>}
   </>;
   const add = () => { put(keyOf(name.trim()), pick); setName(''); setPick(''); };
@@ -187,8 +187,8 @@ export function TicketAssign({modeSwitch}) {
     if (d.sheetName) keep({people: {...settings.people, [d.sheetName.toLowerCase()]: name}});
     update(i, {assignee: name, warnings: d.warnings.filter(w => !w.includes('Pick who'))});
   };
-  // Saved (or saved but unconfirmed) tickets are final; a filled one can still be created, reusing its open ACE tab.
-  const done = d => ['saved', 'unconfirmed'].includes(d.outcome?.status);
+  // Saved (or saved but unconfirmed) tickets and duplicates are final; a filled one can still be created, reusing its open ACE tab.
+  const done = d => ['saved', 'unconfirmed', 'duplicate'].includes(d.outcome?.status);
   const chosen = drafts.filter(d => d.pick && !done(d));
   const issues = chosen.flatMap(d => draftIssues(d).map(f => `Row ${d.row}: ${f} is missing.`));
 
@@ -316,8 +316,9 @@ export function TicketAssign({modeSwitch}) {
           {auto.runs.slice(0, 5).map(r => <div className="auto-run" key={r.at}>
             <b>{when(r.at)} · {r.reason === 'manual' ? 'Run now' : 'Timer'}</b>
             {r.error ? <span className="error-text">Stopped: {r.error}</span>
-              : <span>{r.rows} rows read · {r.new ?? 0} {r.reason === 'manual' ? 'waiting' : 'new'} · {r.created.length} created · {r.held.length} held{r.failed.length ? ` · ${r.failed.length} failed` : ''}{r.stopped ? ` · stopped, ${r.stopped} not started` : ''}{r.left ? ` · ${r.left} left for the next run` : ''}</span>}
+              : <span>{r.rows} rows read · {r.new ?? 0} {r.reason === 'manual' ? 'waiting' : 'new'} · {r.created.length} created · {r.held.length} held{(r.duplicate || []).length ? ` · ${r.duplicate.length} already had a ticket` : ''}{r.failed.length ? ` · ${r.failed.length} failed` : ''}{r.stopped ? ` · stopped, ${r.stopped} not started` : ''}{r.left ? ` · ${r.left} left for the next run` : ''}</span>}
             {r.created.map(c => <small key={'c' + c.row}>Row {c.row} → {c.assignee}: {c.ticket || 'saved, number not found yet'}. {c.sheet}</small>)}
+            {(r.duplicate || []).map(c => <small key={'d' + c.row}>Row {c.row} → {c.assignee}: {c.message}{c.sheet ? ' ' + c.sheet : ''}</small>)}
             {r.failed.map(c => <small key={'f' + c.row}>Row {c.row} → {c.assignee}: {c.message}</small>)}
             {r.held.map(h => <small key={'h' + h.row}>Row {h.row} ({h.sheetName || 'no name'}) held: {h.reasons.join('; ')}. Fix it in Settings and it is created on the next run.</small>)}
             {r.written.map(w => <small key={'w' + w}>{w}</small>)}
@@ -366,7 +367,7 @@ export function TicketAssign({modeSwitch}) {
               {field === 'assignTo' && settings.whenEmpty.assignTo === 'fallback' &&
                 <select aria-label="Fallback assignee" value={settings.fallbackAssignee} onChange={e => set({fallbackAssignee: e.target.value})}>
                   {!employees.includes(settings.fallbackAssignee) && <option>{settings.fallbackAssignee}</option>}
-                  {employees.map(e => <option key={e}>{e}</option>)}</select>}
+                  {[...new Set(employees)].map(e => <option key={e}>{e}</option>)}</select>}
             </span>
             <span className="map-example">{preview.skipped.filter(x => x.reason.includes(label) && x.reason.endsWith('empty')).length}</span>
           </div>)}
@@ -435,8 +436,9 @@ export function TicketAssign({modeSwitch}) {
                     onChange={e => update(i, {pick: e.target.checked})}/>
                   <h3><span className="task-number">Row {d.row}</span> {d.keyword} → {d.assignee || 'who?'}</h3>
                 </label>
-                {d.outcome && <span className={'result-badge ' + ({saved: 'ok', filled: 'skip'}[d.outcome.status] || 'bad')}>
+                {d.outcome && <span className={'result-badge ' + ({saved: 'ok', filled: 'skip', duplicate: 'skip'}[d.outcome.status] || 'bad')}>
                   {d.outcome.status === 'saved' ? `Saved${d.outcome.ticket ? ' · ' + d.outcome.ticket : ''}`
+                    : d.outcome.status === 'duplicate' ? `Duplicate — already exists${d.outcome.ticket ? ' as ' + d.outcome.ticket : ''}`
                     : d.outcome.status === 'filled' ? 'Filled, not saved' : 'Check ACE'}</span>}
               </div>
               {d.warnings.map((w, k) => <p className="warning" key={k}>{w}</p>)}
@@ -446,14 +448,14 @@ export function TicketAssign({modeSwitch}) {
                     <option value="">Select…</option>
                     {d.candidates.length > 1 && <optgroup label={`Matches “${d.sheetName}”`}>
                       {d.candidates.map(c => <option key={c} value={c}>{c}</option>)}</optgroup>}
-                    <optgroup label="Everyone">{employees.map(e => <option key={e} value={e}>{e}</option>)}</optgroup>
+                    <optgroup label="Everyone">{[...new Set(employees)].map(e => <option key={e} value={e}>{e}</option>)}</optgroup>
                   </select>
                 </label>
                 <label className={'tf ' + (!d.module ? 'bad' : '')}><span>Module<i>*</i></span>
                   <select value={d.module} disabled={off} onChange={e => update(i, {module: e.target.value})}>
                     <option value="">Select…</option>
                     {d.module && !modules.includes(d.module) && <option value={d.module}>{d.module} (not in ACE)</option>}
-                    {modules.map(m => <option key={m} value={m}>{m}</option>)}
+                    {[...new Set(modules)].map(m => <option key={m} value={m}>{m}</option>)}
                   </select>
                 </label>
                 <label className="tf"><span>Priority<i>*</i></span>

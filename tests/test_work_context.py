@@ -119,6 +119,99 @@ def test_antigravity_sessions_read_user_steps(tmp_path):
         [('Antigravity', '15:30', ['please run and test the OCR upload flow'])]
 
 
+def _antigravity_db(path: Path, text: str, hour: int, workspace: str | None) -> None:
+    """An Antigravity CLI conversation: the prompt is nested like the real one, so the outer message decodes to
+    '\\n' + a printable length byte + the text."""
+    seconds, out = int(datetime(DAY.year, DAY.month, DAY.day, hour).timestamp()), b''
+    while True:
+        out += bytes([seconds & 0x7F | (0x80 if seconds >> 7 else 0)])
+        seconds >>= 7
+        if not seconds:
+            break
+    db = sqlite3.connect(path)
+    db.execute('create table steps (idx integer, step_type integer, metadata blob, step_payload blob)')
+    db.execute('create table trajectory_metadata_blob (id text, data blob)')
+    db.execute('insert into steps values (0, 14, ?, ?)', (_proto(1, b'\x08' + out), _proto(3, _proto(1, text.encode()))))
+    if workspace:
+        uri = 'file:///' + workspace.replace('\\', '/').replace(' ', '%20')
+        db.execute("insert into trajectory_metadata_blob values ('main', ?)", (_proto(1, _proto(1, uri.encode())),))
+    db.commit()
+    db.close()
+
+
+def test_antigravity_cli_sessions_get_their_project_and_skip_own_runs(tmp_path):
+    _antigravity_db(tmp_path / 'a.db', 'review the coding files and folder architecture', 9,
+                    str(WORK / 'e2e testing'))
+    _antigravity_db(tmp_path / 'b.db', 'Turn these notes into tickets for me please', 10,
+                    str(ROOT / 'agent' / 'agy-workspace'))
+
+    sessions = wc.antigravity_sessions(DAY, [tmp_path])
+
+    assert [(s['tool'], s['project'], [p['text'] for p in s['prompts']]) for s in sessions] == \
+        [('Antigravity', 'e2e testing', ['review the coding files and folder architecture'])]
+
+
+def test_opencode_sessions_read_user_text_parts(tmp_path):
+    db = sqlite3.connect(tmp_path / 'opencode.db')
+    db.execute('create table session (id text, directory text, title text, parent_id text, time_created integer)')
+    db.execute('create table message (id text, session_id text, time_created integer, data text)')
+    db.execute('create table part (id text, message_id text, session_id text, time_created integer, data text)')
+    at = int(datetime(DAY.year, DAY.month, DAY.day, 14, 5).timestamp() * 1000)
+    db.execute('insert into session values (?, ?, ?, ?, ?)', ('s1', str(WORK / 'reports'), 'Facility filter', None, at))
+    db.execute('insert into session values (?, ?, ?, ?, ?)', ('s2', str(WORK / 'reports'), 'Subagent', 's1', at))
+    rows = [('m1', 's1', 'user', {'type': 'text', 'text': 'add a facility filter to the reports page'}),
+            ('m2', 's1', 'assistant', {'type': 'text', 'text': 'assistant reply text here'}),
+            ('m3', 's1', 'user', {'type': 'text', 'text': 'tool output added by opencode', 'synthetic': True}),
+            ('m4', 's2', 'user', {'type': 'text', 'text': 'subagent prompt written by the model'})]
+    for message, session, role, part in rows:
+        db.execute('insert into message values (?, ?, ?, ?)', (message, session, at, json.dumps({'role': role})))
+        db.execute('insert into part values (?, ?, ?, ?, ?)', ('p' + message, message, session, at, json.dumps(part)))
+    db.commit()
+    db.close()
+
+    sessions = wc.opencode_sessions(DAY, tmp_path / 'opencode.db')
+
+    assert [(s['tool'], s['project'], s['title'], s['start'], [p['text'] for p in s['prompts']]) for s in sessions] == \
+        [('OpenCode', 'reports', 'Facility filter', '14:05', ['add a facility filter to the reports page'])]
+
+
+def test_kiro_sessions_read_user_messages(tmp_path):
+    folder = tmp_path / 'abc' / 'sess_1'
+    folder.mkdir(parents=True)
+    (folder / 'session.json').write_text(json.dumps({'title': 'Video blur', 'workspacePaths': [str(WORK / 'video')]}),
+                                         encoding='utf-8')
+    write_jsonl(folder / 'messages.jsonl', [
+        {'timestamp': stamp(11), 'payload': {'type': 'user', 'content': 'blur the mobile number in part one'}},
+        {'timestamp': stamp(11), 'payload': {'type': 'assistant', 'content': 'model reply text here'}},
+    ])
+
+    sessions = wc.kiro_sessions(DAY, tmp_path)
+
+    assert [(s['tool'], s['project'], s['title'], [p['text'] for p in s['prompts']]) for s in sessions] == \
+        [('Kiro', 'video', 'Video blur', ['blur the mobile number in part one'])]
+
+
+def test_gemini_cli_sessions_read_chat_logs(tmp_path):
+    project = tmp_path / 'reports'
+    (project / 'chats').mkdir(parents=True)
+    (project / '.project_root').write_text(str(WORK / 'reports'), encoding='utf-8')
+
+    def user(text, hour, ident):
+        return {'id': ident, 'timestamp': stamp(hour), 'type': 'user', 'content': [{'text': text}]}
+    write_jsonl(project / 'chats' / 'session-1.jsonl', [
+        {'sessionId': 'x', 'startTime': stamp(9)},
+        {'$set': {'messages': [user('<session_context>\nThis is the Gemini CLI.', 9, 'a')]}},
+        {'$set': {'messages': [user('<session_context>\nThis is the Gemini CLI.', 9, 'a'),
+                               user('explain the age calculation in the report', 9, 'b')]}},
+        {'id': 'c', 'timestamp': stamp(10), 'type': 'gemini', 'content': 'model reply text here'},
+    ])
+
+    sessions = wc.gemini_sessions(DAY, tmp_path)
+
+    assert [(s['tool'], s['project'], [p['text'] for p in s['prompts']]) for s in sessions] == \
+        [('Gemini CLI', 'reports', ['explain the age calculation in the report'])]
+
+
 def test_emails_drop_notifications_and_hide_links():
     local = datetime(DAY.year, DAY.month, DAY.day, 12, 49).astimezone()
     found = [

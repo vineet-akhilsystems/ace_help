@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {total, validation, tagTask, adjustLongDay, ticketlessRows, applyTicketLinks} from './plan';
+import {total, validation, tagTask, adjustLongDay, ticketlessRows, applyTicketLinks, ticketOptions} from './plan';
 import {api, streamEvents} from './api';
 import {agentPayload, mergeIncomingDraft, newDrafts, readStored, writeStored} from './agent';
 import {TaskApp} from './tasks';
@@ -10,7 +10,7 @@ import {TicketAssign} from './ticket-assign';
 import {Settings} from './settings.jsx';
 import './style.css';
 
-function App({modeSwitch, jump, linked, onCreateTickets}) {
+function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
   const [date, setDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [range, setRange] = useState(false);
@@ -37,6 +37,7 @@ function App({modeSwitch, jump, linked, onCreateTickets}) {
   const [edited, setEdited] = useState({});
   const [noWork, setNoWork] = useState([]);
   const [skipped, setSkipped] = useState([]);
+  const [failed, setFailed] = useState([]);
   const [agentRunning, setAgentRunning] = useState(false);
   const [draftNotice, setDraftNotice] = useState(null);
   const [linkNotice, setLinkNotice] = useState('');
@@ -49,6 +50,12 @@ function App({modeSwitch, jump, linked, onCreateTickets}) {
       setAgents(usable);
       setAgent(current => usable.some(a => a.id === current) ? current : usable[0]?.id || '');
     }).catch(() => setAgents([]));
+  }, []);
+  // Settings were saved (e.g. auto-save switched on or off): read /health again so the Fill button matches.
+  useEffect(() => {
+    if (settingsAt) api('/health').then(setHealth).catch(e => setError(e.message));
+  }, [settingsAt]);
+  useEffect(() => {
     loadTickets();
     return () => {clearInterval(recordingTimer.current); streams.current?.getTracks().forEach(t=>t.stop());};
   }, []);
@@ -158,14 +165,14 @@ function App({modeSwitch, jump, linked, onCreateTickets}) {
     writeStored('ace.agentDraftsSeen', {...readStored('ace.agentDraftsSeen', {}), [day]:createdAt});
   }
   async function buildWithAgent() {
-    setStreamSteps([]); setIsStreamingPlan(true); setAgentRunning(true); setNoWork([]); setSkipped([]); setDraftNotice(null);
+    setStreamSteps([]); setIsStreamingPlan(true); setAgentRunning(true); setNoWork([]); setSkipped([]); setFailed([]); setDraftNotice(null);
     setBusy('Your agent is reading your work…'); setError('');
     try {
       const result = await streamEvents('/agent/draft-stream',
         agentPayload({date, toDate, range, notes, perDayMode, perDay, agent}),
         step => {setStreamSteps(prev => [...prev, step]); setBusy(step.step);}, 'Failed to start your agent.');
       if (!result) throw new Error('Your agent stopped without a result. Please try again.');
-      setPlans(result.plans); setEdited({}); setNoWork(result.noWork || []); setSkipped(result.skipped || []); setResults(null);
+      setPlans(result.plans); setEdited({}); setNoWork(result.noWork || []); setSkipped(result.skipped || []); setFailed(result.failed || []); setResults(null);
       const listed = await api('/agent/drafts').catch(() => []);
       listed.filter(d => result.plans.some(p => p.date === d.date)).forEach(d => markSeen(d.date, d.createdAt));
     } catch(e) {
@@ -196,7 +203,8 @@ function App({modeSwitch, jump, linked, onCreateTickets}) {
     await work('Filling ACE…', async () => {
       setResults(null);
       await api('/validate', plans);
-      const res = await api('/fill', plans);
+      // Save only when the setting shown on this tab at click time says so; the backend also checks the setting.
+      const res = await api(health?.saveEnabled ? '/fill?save=1' : '/fill', plans);
       setSavedDays({});
       setResults(res);
       if (res.days?.some(d => d.status === 'filled')) {
@@ -335,6 +343,7 @@ function App({modeSwitch, jump, linked, onCreateTickets}) {
           </div>
           {noWork.length > 0 && <p className="hint">No work found for {noWork.join(', ')}; dictate the day instead.</p>}
           {skipped.length > 0 && <p className="hint">{skipped.join(' ')}</p>}
+          {failed.map(f => <p key={f.date} className="hint warning">{`Could not draft ${f.date}: ${f.message}`}</p>)}
         </section>
 
         {isStreamingPlan && (
@@ -476,7 +485,7 @@ function App({modeSwitch, jump, linked, onCreateTickets}) {
                           <label>Ticket
                             <select aria-label={`Ticket ${di+1}.${ti+1}`} disabled={!!busy||fillAttempted} value={t.ticket||''} onChange={e=>updateTask(di,ti,tagTask(t,e.target.value))}>
                               <option value="">No ticket</option>
-                              {[...new Set([...(t.ticket?[t.ticket]:[]),...tickets.map(x=>x.ticket)])].map(number=><option key={number}>{number}</option>)}
+                              {ticketOptions(t.ticket, tickets).map(o=><option key={o.value} value={o.value} title={o.title}>{o.label}</option>)}
                             </select>
                           </label>
                           <span className="counter">{t.description.length}/500</span>
@@ -509,14 +518,16 @@ function App({modeSwitch, jump, linked, onCreateTickets}) {
                 <label className="check">
                   <input type="checkbox" checked={confirmed} disabled={!!busy} onChange={e=>setConfirmed(e.target.checked)}/> I reviewed the tasks, dates, tickets, and time allocation.
                 </label>
-                <small>Fills every row into ACE draft and stops. Review and Save in ACE browser.</small>
+                <small>{health?.saveEnabled
+                  ? 'Fills every row, checks each one, then clicks Save in ACE and re-reads the date to confirm.'
+                  : 'Fills every row into ACE draft and stops. Review and Save in ACE browser.'}</small>
               </div>
               <button
                 className="primary"
                 disabled={!!busy||issues.length>0||!confirmed}
                 onClick={fillPlans}
               >
-                {busy.includes('Filling')?busy:(results?.days?.length&&results.days.every(d=>d.status==='filled'))?'Re-verify ACE draft ↗':fillAttempted?'Resume fill ↗':'Fill in ACE ↗'}
+                {busy.includes('Filling')?busy:(results?.days?.length&&results.days.every(d=>d.status==='filled'))?'Re-verify ACE draft ↗':fillAttempted?'Resume fill ↗':health?.saveEnabled?'Fill & save in ACE ↗':'Fill in ACE ↗'}
               </button>
             </div>
           </section>
@@ -527,7 +538,7 @@ function App({modeSwitch, jump, linked, onCreateTickets}) {
             <h2>Portal handoff</h2>
             {results.days.map(day=>{
               const saved = savedDays[day.date]?.status === 'filled';
-              const meta=saved ? {cls:'ok',label:'Saved in ACE ✓'} : {filled:{cls:'skip',label:'Draft filled — waiting for ACE Save'},skipped:{cls:'skip',label:'Skipped — this date already has entries'},interrupted:{cls:'bad',label:'Needs review — this date was not filled'}}[day.status]||{cls:'',label:day.status};
+              const meta=saved ? {cls:'ok',label:'Saved in ACE ✓'} : {saved:{cls:'ok',label:'Saved in ACE ✓'},unconfirmed:{cls:'bad',label:'Save not confirmed — check ACE'},filled:{cls:'skip',label:'Draft filled — waiting for ACE Save'},skipped:{cls:'skip',label:'Skipped — this date already has entries'},interrupted:{cls:'bad',label:'Needs review — this date was not filled'}}[day.status]||{cls:'',label:day.status};
               return (
                 <article className={'result-day '+meta.cls} key={day.date}>
                   <div className="result-head">
@@ -560,7 +571,7 @@ function App({modeSwitch, jump, linked, onCreateTickets}) {
               );
             })}
             {results.notStarted.length>0&&<p className="warning">Not started: {results.notStarted.join(', ')}</p>}
-            <p className="warning">Keep the backend and ACE tabs open until you have saved each day. Nothing has been submitted by this app.</p>
+            {!health?.saveEnabled&&<p className="warning">Keep the backend and ACE tabs open until you have saved each day. Nothing has been submitted by this app.</p>}
           </section>
         )}
       </div>
@@ -584,6 +595,7 @@ function Root() {
   const [ideaNotes, setIdeaNotes] = useState(null);
   const [ticketJob, setTicketJob] = useState(null);
   const [linked, setLinked] = useState(null);
+  const [settingsAt, setSettingsAt] = useState(0);
   // A new user (no ACE login or name saved yet) starts on Settings instead.
   useEffect(() => { api('/settings').then(s => { if (!s.configured) setMode('settings'); }).catch(() => {}); }, []);
   // All screens stay mounted so switching never discards a plan or an open fill.
@@ -597,11 +609,11 @@ function Root() {
   const ticketsLinked = (result, back) => {setLinked({...result, at: Date.now()}); if (back) setMode('timesheet');};
   return <>
     <div hidden={mode!=='dashboard'}><Dashboard modeSwitch={modeSwitch} onFillDay={fillDay}/></div>
-    <div hidden={mode!=='timesheet'}><App modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets}/></div>
+    <div hidden={mode!=='timesheet'}><App modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='ideas'}><TicketIdeas modeSwitch={modeSwitch} onDraft={draftIdeas}/></div>
     <div hidden={mode!=='tasks'}><TaskApp modeSwitch={modeSwitch} ideaNotes={ideaNotes} ticketJob={ticketJob} onLinked={ticketsLinked}/></div>
     <div hidden={mode!=='assign'}><TicketAssign modeSwitch={modeSwitch}/></div>
-    <div hidden={mode!=='settings'}><Settings modeSwitch={modeSwitch}/></div>
+    <div hidden={mode!=='settings'}><Settings modeSwitch={modeSwitch} onSaved={() => setSettingsAt(Date.now())}/></div>
   </>;
 }
 

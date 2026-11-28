@@ -50,7 +50,8 @@ Working days are Monday–Saturday; only Sunday is off.
 
 ## Never
 
-- Save a ticket the user didn't select (except the Create & save tickets path in step 6), or save a timesheet (daily task report) — those are never saved.
+- Save a ticket the user didn't select (except the Create & save tickets path in step 6), or save a ticket whose description matches one already saved or in ACE (the duplicate guard in `TaskCreator`
+  blocks it). Timesheets are saved only by `/fill` with `ACE_TIMESHEET_AUTOSAVE` on, never from ticket code.
 - Re-save a ticket after an unclear result: check the user's Assigned list first, or ACE gets a duplicate.
 - Write file names, paths or commit hashes into the description.
 

@@ -9,7 +9,7 @@ from pathlib import Path
 from pydantic import Field
 
 from backend.app_models import StrictModel
-from backend.config import RUNTIME, save_setting, setting
+from backend.config import RUNTIME, save_setting, setting, timesheet_autosave
 from backend.services import agent_runner, work_context
 from backend.services.safe_fs import scan_roots
 
@@ -25,7 +25,11 @@ SOURCES = {
     'recent': ('Recent documents', 'Names of files you opened that day (Word, Excel, PDF and so on).'),
     'claude': ('Claude Code chats', 'What you asked Claude Code that day (for developers).'),
     'codex': ('Codex chats', 'What you asked Codex that day (for developers).'),
-    'antigravity': ('Antigravity chats', 'What you asked Antigravity that day (for developers).'),
+    'antigravity': ('Antigravity chats', 'What you asked Antigravity (the app or the agy command) that day '
+                                         '(for developers).'),
+    'opencode': ('OpenCode chats', 'What you asked OpenCode that day (for developers).'),
+    'kiro': ('Kiro chats', 'What you asked Kiro that day (for developers).'),
+    'gemini': ('Gemini CLI chats', 'What you asked the Gemini CLI that day (for developers).'),
 }
 
 
@@ -38,6 +42,7 @@ class SettingsUpdate(StrictModel):
     folders: list[str] = Field(min_length=1, max_length=20)
     agent: str = ''
     speechKey: str = Field(default='', max_length=200)  # empty keeps the saved one
+    autoSave: bool = False
 
 
 def drives() -> list[str]:
@@ -66,6 +71,7 @@ def read_settings() -> dict:
         'drives': drives(),
         'agent': setting('AGENT_DEFAULT', 'antigravity'),
         'agents': agent_runner.available_agents(),
+        'autoSave': timesheet_autosave(),
         'speechKeySaved': bool(setting('SARVAM_API_KEY')),
         'configured': bool(username and setting('ACE_PASSWORD', legacy='PASSWORD') and name),
     }
@@ -103,6 +109,7 @@ def save_settings(update: SettingsUpdate, save=save_setting) -> dict:
     save('AGENT_SCAN_ROOT', ';'.join(folders))
     if update.agent:
         save('AGENT_DEFAULT', update.agent)
+    save('ACE_TIMESHEET_AUTOSAVE', '1' if update.autoSave else '0')
     if update.speechKey:
         save('SARVAM_API_KEY', update.speechKey)
     if login_changed:

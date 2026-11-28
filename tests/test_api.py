@@ -11,7 +11,8 @@ def test_no_save_or_ticket_update_capability():
     assert '/save' not in paths and '/ticket/update' not in paths
 
 
-def test_local_only_requests():
+def test_local_only_requests(monkeypatch):
+    monkeypatch.setattr('backend.main.timesheet_autosave', lambda: False)
     with TestClient(app) as client:
         assert client.post('/validate', json=[]).status_code == 403
         assert client.post('/validate', json=[], headers={**HEADERS,'Origin':'https://attacker.test'}).status_code == 403
@@ -44,6 +45,21 @@ def test_all_plans_validated_before_browser(monkeypatch):
         assert client.post('/fill', json=[], headers=HEADERS).status_code == 422
         assert client.post('/fill', json=[plan().model_dump(mode='json')]*2, headers=HEADERS).status_code == 422
     fill.assert_not_awaited()
+
+
+def test_fill_saves_only_when_asked_and_switched_on(monkeypatch):
+    from backend.main import portal
+    fill = AsyncMock(return_value={'days': [], 'notStarted': [], 'saved': False})
+    monkeypatch.setattr(portal, 'fill', fill)
+    body = [plan().model_dump(mode='json')]
+    cases = [(True, '/fill', False), (True, '/fill?save=0', False), (False, '/fill?save=1', False),
+             (True, '/fill?save=1', True)]
+    with TestClient(app) as client:
+        for enabled, path, saves in cases:
+            monkeypatch.setattr('backend.main.timesheet_autosave', lambda enabled=enabled: enabled)
+            fill.reset_mock()
+            assert client.post(path, json=body, headers=HEADERS).status_code == 200, path
+            assert fill.await_args.kwargs['save'] is saves, (enabled, path)
 
 
 def test_audio_validation():

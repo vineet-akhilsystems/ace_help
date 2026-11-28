@@ -30,7 +30,7 @@ from backend.assign_rules import (SETTINGS_FILE as ASSIGN_SETTINGS_FILE, AssignS
                                   load_settings as load_assign_settings, save_settings as save_assign_settings)
 from backend.services.excel_online import ExcelOnline
 from backend import app_settings
-from backend.config import ROOT, RUNTIME, save_setting, setting
+from backend.config import ROOT, RUNTIME, save_setting, setting, timesheet_autosave
 from backend.app_rules import is_working_day, today_ist, working_dates
 from backend.app_models import DayPlan
 from backend.services.ticket_ideas import find_ticket_ideas
@@ -118,7 +118,7 @@ async def invalid_request(request: Request, exc: RequestValidationError):
 
 @app.get('/health')
 async def health():
-    return {'status': 'ok', 'today': today_ist().isoformat(), 'saveEnabled': False,
+    return {'status': 'ok', 'today': today_ist().isoformat(), 'saveEnabled': timesheet_autosave(),
             'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}}
 
 
@@ -196,10 +196,11 @@ async def validate(plans: list[DayPlan]):
 
 
 @app.post('/fill')
-async def fill(plans: DayPlan | list[DayPlan]):
+async def fill(plans: DayPlan | list[DayPlan], save: bool = False):
+    """Fills each day in ACE. Clicks Save only when the click asked for it (?save=1) and the setting is on."""
     items = plans if isinstance(plans, list) else [plans]
     await validate(items)
-    return await portal.fill(items)
+    return await portal.fill(items, save=save and timesheet_autosave())
 
 
 def task_options(form):
@@ -248,12 +249,15 @@ async def fill_tasks(drafts: list[TaskDraft]):
 
 @app.post('/tasks/create')
 async def create_tasks(drafts: list[TaskDraft]):
-    """Fills, checks and saves each reviewed ticket in ACE (tickets only; timesheets are never saved)."""
+    """Fills, checks and saves each reviewed ticket in ACE. Tickets only: timesheets are saved by /fill, and only
+    when the user turned on "Save timesheets in ACE automatically"."""
     if not 1 <= len(drafts) <= 30:
         raise HTTPException(422, 'Provide 1–30 tasks.')
     check_drafts(drafts, load_form())
-    known = [t.ticket for t in portal.ticket_cache or []]
-    result = await creator.fill(drafts, save=True)
+    mine = optional_tickets()[0]
+    known = [t.ticket for t in mine]
+    # A draft whose description matches one of the user's tickets is not created again.
+    result = await creator.fill(drafts, save=True, known=mine)
     missing = [r for r in result['tasks'] if r['status'] in ('saved', 'unconfirmed') and not r.get('ticket')]
     if missing:
         # ACE did not show the new number, so find each ticket in the Assigned list by its description.
@@ -263,6 +267,8 @@ async def create_tasks(drafts: list[TaskDraft]):
             for r, ticket in zip(missing, links):
                 if ticket:
                     r.update(ticket=ticket, status='saved', message=f'Saved in ACE as {ticket}.')
+                    d = drafts[r['index'] - 1]
+                    creator.record_number(d.description, ticket, creator.assignee_for(d))  # named by later duplicates
             result['tickets'] = [t.model_dump() for t in assigned]
         except PortalError:
             pass
@@ -454,6 +460,7 @@ async def agent_context(date: date):
     run = agent_drafts.current
     if run and run.day == date:
         run.context_seen = True
+        run.context = context
     return context
 
 
@@ -539,8 +546,9 @@ async def agent_draft_stream(request: AgentDraftRequest, raw: Request):
         async def worker():
             try:
                 async with planning_lock:
-                    plans, no_work, skipped = [], [], []
+                    plans, no_work, skipped, failed = [], [], [], []
                     shared = len(dates) > 1 and request.notes.strip()
+                    demoted = set()
                     for day in dates:
                         reason = await asyncio.to_thread(skip_reason, day)
                         if reason:
@@ -551,7 +559,14 @@ async def agent_draft_stream(request: AgentDraftRequest, raw: Request):
                         if shared and day not in request.perDay:
                             notes = (f'(These notes cover {dates[0]} to {dates[-1]}; use only items that clearly '
                                      f'belong to {day}.)\n{notes}')
-                        plan = await agent_runner.run_for_day(request.agent, day, notes, on_progress, base_url=base_url)
+                        try:
+                            plan = await agent_runner.draft_with_fallback(
+                                request.agent, day, notes, on_progress, base_url=base_url, demoted=demoted,
+                                shared_notes=bool(shared and day not in request.perDay))
+                        except ProviderError as error:
+                            failed.append({'date': day.isoformat(), 'message': str(error)})
+                            on_progress(f'Could not draft {day.isoformat()}: {error}', None, 'info')
+                            continue
                         if plan and shared and day not in request.perDay:
                             plan.warnings.append('Shared notes repeated for this date. Confirm that every task applies to this day.')
                         if plan:
@@ -559,7 +574,8 @@ async def agent_draft_stream(request: AgentDraftRequest, raw: Request):
                         else:
                             no_work.append(day.isoformat())
                             on_progress(f'No work found for {day.isoformat()}; dictate the day instead.', None, 'info')
-                    queue.put_nowait({'type': 'result', 'plans': plans, 'noWork': no_work, 'skipped': skipped})
+                    queue.put_nowait({'type': 'result', 'plans': plans, 'noWork': no_work, 'skipped': skipped,
+                                     'failed': failed})
             except Exception as e:
                 queue.put_nowait({'type': 'error', 'message': str(e)})
             finally:
