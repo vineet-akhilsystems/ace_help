@@ -159,3 +159,93 @@ def test_task_name_must_be_an_ace_timesheet_task_name():
         Task(description='Interviewed.', start='09:45', end='19:00', taskName='Cooking')
     with pytest.raises(ValidationError):
         Task(description='Interviewed.', start='09:45', end='19:00', client='')
+
+
+from backend import app_rules
+from backend.app_rules import lunch_time, shift_window, start_setting, with_lunch
+
+
+def plan_rows(*rows):
+    tasks = [Task(description='Did work.', start=s, end=e) for s, e in rows]
+    worked = sum(minutes(e) - minutes(s) for s, e in rows)
+    return DayPlan(date=date(2026, 9, 23), workplace='Office', totalHours=f'{worked // 60:02d}:{worked % 60:02d}',
+                   tasks=tasks)
+
+
+def test_start_setting_defaults_from_shift(monkeypatch):
+    monkeypatch.delenv('ACE_START', raising=False)
+    monkeypatch.setenv('ACE_SHIFT', '9')
+    assert start_setting() == 525
+    monkeypatch.setenv('ACE_SHIFT', '10')
+    assert start_setting() == 585
+    monkeypatch.setenv('ACE_START', '08:30')
+    assert start_setting() == 510
+    for bad in ('junk', '06:00', '12:30'):
+        monkeypatch.setenv('ACE_START', bad)
+        assert start_setting() == 585
+
+
+def test_window_with_pc_start(monkeypatch):
+    monkeypatch.setenv('ACE_START_FROM_PC', '1')
+    assert shift_window() == (420, 735)
+    monkeypatch.setenv('ACE_START_FROM_PC', '0')
+    assert shift_window() == (585, 600)
+
+
+def test_day_start_uses_the_recorded_time(monkeypatch, tmp_path):
+    monkeypatch.setattr(app_rules, 'DAY_START_FILE', tmp_path / 'day_start.json')
+    monkeypatch.setenv('ACE_START_FROM_PC', '1')
+    assert app_rules.day_start(date(2026, 9, 23)) == 585
+    (tmp_path / 'day_start.json').write_text('{"2026-09-23": "08:05"}')
+    assert app_rules.day_start(date(2026, 9, 23)) == 485
+    monkeypatch.setenv('ACE_START_FROM_PC', '0')
+    assert app_rules.day_start(date(2026, 9, 23)) == 585
+
+
+def test_lunch_time_setting(monkeypatch):
+    for value, expected in (('13:00', 780), ('off', None), ('11:45', None), ('13:10', None), ('junk', None)):
+        monkeypatch.setenv('ACE_LUNCH', value)
+        assert lunch_time() == expected
+    monkeypatch.delenv('ACE_LUNCH')
+    assert lunch_time() is None
+
+
+def test_lunch_off_keeps_rows_contiguous():
+    rows = [('09:45', '12:00'), ('12:00', '19:00')]
+    assert with_lunch(rows, None) == [(0, '09:45', '12:00'), (1, '12:00', '19:00')]
+
+
+def test_lunch_goes_at_the_nearest_boundary():
+    rows = [('09:45', '11:45'), ('11:45', '13:15'), ('13:15', '15:30'), ('15:30', '19:00')]
+    assert with_lunch(rows, 780) == [(0, '09:45', '11:45'), (1, '11:45', '13:15'),
+                                     (2, '14:15', '16:30'), (3, '16:30', '20:00')]
+
+
+def test_lunch_splits_a_task_without_a_boundary():
+    assert with_lunch([('09:45', '19:00')], 780) == [(0, '09:45', '13:00'), (0, '14:00', '20:00')]
+    rows = [('09:45', '10:45'), ('10:45', '19:00')]
+    assert with_lunch(rows, 780) == [(0, '09:45', '10:45'), (1, '10:45', '13:00'), (1, '14:00', '20:00')]
+
+
+def test_validate_day_gap_rules():
+    plan_rows(('09:45', '19:00'))
+    plan_rows(('09:45', '13:00'), ('13:45', '19:30'))
+    plan_rows(('09:45', '13:00'), ('14:00', '20:00'))
+    with pytest.raises(ValidationError, match='gap'):
+        plan_rows(('09:45', '10:00'), ('11:00', '20:00'))
+    with pytest.raises(ValidationError, match='one gap'):
+        plan_rows(('09:45', '12:00'), ('12:30', '14:00'), ('14:30', '19:00'))
+    with pytest.raises(ValidationError, match='gap'):
+        plan_rows(('09:45', '12:00'), ('13:30', '19:30'))
+    with pytest.raises(ValidationError, match='Total hours'):
+        plan_rows(('09:45', '13:00'), ('14:00', '17:00'))
+
+
+def test_build_day_plan_with_lunch(monkeypatch):
+    from backend.services import planner
+    monkeypatch.setenv('ACE_LUNCH', '13:00')
+    items = [planner.PlannedItem(description='I fixed the vitals template for doctors.', ticket='ASPL-172905')]
+    plan = planner.build_day_plan(date(2026, 9, 23), items, [])
+    assert len(plan.tasks) == 2 and all(t.description.startswith('[ASPL-172905] ') for t in plan.tasks)
+    assert plan.totalHours.startswith('09:')
+    assert plan.tasks[0].end == '13:00' and plan.tasks[1].start == '14:00'

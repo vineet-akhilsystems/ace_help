@@ -1,7 +1,12 @@
+import json
+import re
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from backend.config import setting
+from backend.config import RUNTIME, setting
+
+DAY_START_FILE = RUNTIME / 'day_start.json'
+LUNCH_GAP = 60
 
 
 def today_ist() -> date:
@@ -31,12 +36,74 @@ def working_dates(start: date, end: date) -> list[date]:
             if is_working_day(start + timedelta(days=i))]
 
 
-def shift_window() -> tuple[int, int]:
-    # (earliest, latest) start in minutes: 08:45-09:00 on the 9 am shift, 09:45-10:00 otherwise.
-    return (525, 540) if setting('ACE_SHIFT', '10').strip() == '9' else (585, 600)
+def _clock_setting(value: str) -> int | None:
+    found = re.fullmatch(r'(\d{1,2}):([0-5]\d)', (value or '').strip())
+    return int(found[1]) * 60 + int(found[2]) if found else None
 
 
-def allocate(durations: list[int | None], target_minutes: int = 555) -> list[tuple[str, str]]:
+def start_setting() -> int:
+    """The person's usual first-task start in minutes: ACE_START (07:00-12:00), else from ACE_SHIFT."""
+    value = _clock_setting(setting('ACE_START', ''))
+    if value is not None and 420 <= value <= 720:
+        return value
+    return 525 if setting('ACE_SHIFT', '10').strip() == '9' else 585
+
+
+def start_from_pc() -> bool:
+    return setting('ACE_START_FROM_PC', '').strip() == '1'
+
+
+def day_start(day: date) -> int:
+    """Start for one day: the recorded PC time when that setting is on and a time was recorded, else the setting."""
+    if start_from_pc():
+        try:
+            recorded = _clock_setting(json.loads(DAY_START_FILE.read_text(encoding='utf-8')).get(day.isoformat(), ''))
+        except (OSError, ValueError, AttributeError):
+            recorded = None
+        if recorded is not None:
+            return recorded
+    return start_setting()
+
+
+def shift_window(day: date | None = None) -> tuple[int, int]:
+    # (earliest, latest) first-row start in minutes: start..start+15, or 07:00-12:15 when the PC time is used.
+    if start_from_pc():
+        return (420, 735)
+    start = start_setting()
+    return (start, start + 15)
+
+
+def lunch_time() -> int | None:
+    value = _clock_setting(setting('ACE_LUNCH', 'off'))
+    return value if value is not None and 720 <= value <= 840 and value % 15 == 0 else None
+
+
+def with_lunch(rows: list[tuple[str, str]], lunch: int | None) -> list[tuple[int, str, str]]:
+    """Adds a 60-minute gap to contiguous per-item rows: at the task boundary closest to the lunch time (12:00-14:00,
+    ties earlier), else by splitting the task that spans the lunch time. Output is (item index, start, end)."""
+    if lunch is None:
+        return [(i, start, end) for i, (start, end) in enumerate(rows)]
+    spans = [(minutes(start), minutes(end)) for start, end in rows]
+    boundaries = [(abs(end - lunch), end, i) for i, (_, end) in enumerate(spans[:-1]) if 720 <= end <= 840]
+    if boundaries:
+        boundary = min(boundaries)[1]
+        gap_after = lambda start: boundary <= start
+    else:
+        split = next((i for i, (start, end) in enumerate(spans) if start < lunch < end), None)
+        if split is None:
+            return [(i, start, end) for i, (start, end) in enumerate(rows)]
+        gap_after = lambda start: start >= spans[split][1]
+    out = []
+    for i, (start, end) in enumerate(spans):
+        if not boundaries and start < lunch < end:
+            out += [(i, clock(start), clock(lunch)), (i, clock(lunch + LUNCH_GAP), clock(end + LUNCH_GAP))]
+        else:
+            shift = LUNCH_GAP if gap_after(start) else 0
+            out.append((i, clock(start + shift), clock(end + shift)))
+    return out
+
+
+def allocate(durations: list[int | None], target_minutes: int = 555, start: int | None = None) -> list[tuple[str, str]]:
     if not 1 <= len(durations) <= 40:
         raise ValueError('Provide between 1 and 40 tasks.')
     if any(d is not None and (type(d) is not int or d <= 0) for d in durations):
@@ -55,7 +122,7 @@ def allocate(durations: list[int | None], target_minutes: int = 555) -> list[tup
                 extra = max(0, extra - 1)
     else:
         allocated[-1] += target - known
-    cursor = shift_window()[0]
+    cursor = start_setting() if start is None else start
     rows = []
     for duration in allocated:
         rows.append((clock(cursor), clock(cursor + duration)))
@@ -64,25 +131,25 @@ def allocate(durations: list[int | None], target_minutes: int = 555) -> list[tup
 
 
 def allocate_natural(durations: list[int | None], descriptions: list[str] | None = None,
-                     target_minutes: int = 555) -> list[tuple[str, str]]:
+                     target_minutes: int = 555, start: int | None = None) -> list[tuple[str, str]]:
     if not 1 <= len(durations) <= 40:
         raise ValueError('Provide between 1 and 40 tasks.')
     if any(d is not None and (type(d) is not int or d <= 0) for d in durations):
         raise ValueError('Durations must be positive whole minutes.')
     missing_indices = [i for i, d in enumerate(durations) if d is None]
     if not missing_indices:
-        return allocate(durations, target_minutes)
+        return allocate(durations, target_minutes, start)
     known = sum(d or 0 for d in durations)
     if not 540 <= target_minutes < 570 or known + len(missing_indices) >= 570:
         raise ValueError('Daily time must be at least 09:00 and below 09:30.')
     if known + len(missing_indices) * 15 >= 570:
-        return allocate(durations, target_minutes)
+        return allocate(durations, target_minutes, start)
     target = max(target_minutes, known + len(missing_indices) * 15)
     remaining = target - known
     remaining_blocks = remaining // 15
     rem_minutes = remaining % 15
     if remaining_blocks < len(missing_indices):
-        return allocate(durations, target_minutes)
+        return allocate(durations, target_minutes, start)
 
     heavy_kw = ('develop', 'coding', 'implement', 'fix', 'bug', 'resolv', 'investigat',
                 'schema', 'architect', 'build', 'creat', 'migrat', 'optim')
@@ -130,7 +197,7 @@ def allocate_natural(durations: list[int | None], descriptions: list[str] | None
         allocated[idx] = b * 15
     if rem_minutes:
         allocated[missing_indices[-1]] += rem_minutes
-    cursor = shift_window()[0]
+    cursor = start_setting() if start is None else start
     rows = []
     for d in allocated:
         rows.append((clock(cursor), clock(cursor + d)))
@@ -141,15 +208,22 @@ def allocate_natural(durations: list[int | None], descriptions: list[str] | None
 def validate_day(plan) -> None:
     if plan.workplace != workplace(plan.date):
         raise ValueError('Workplace must be Home on Friday and Office otherwise.')
-    cursor = minutes(plan.tasks[0].start)
-    first = cursor
-    earliest, latest = shift_window()
+    first = minutes(plan.tasks[0].start)
+    earliest, latest = shift_window(plan.date)
     if not earliest <= first <= latest:
         raise ValueError(f'The first task must start between {clock(earliest)} and {clock(latest)}.')
+    cursor, worked, gaps = first, 0, []
     for task in plan.tasks:
         start, end = minutes(task.start), minutes(task.end)
-        if start != cursor or end <= start:
-            raise ValueError('Tasks must have positive duration and be contiguous without gaps or overlaps.')
+        if end <= start or start < cursor:
+            raise ValueError('Tasks must have positive duration, in order and without overlaps.')
+        if start > cursor:
+            gaps.append((cursor, start))
+        worked += end - start
         cursor = end
-    if not 540 <= cursor - first < 570 or plan.totalHours != clock(cursor - first):
+    if len(gaps) > 1:
+        raise ValueError('Only one gap (lunch) is allowed between tasks.')
+    if gaps and not (30 <= gaps[0][1] - gaps[0][0] <= LUNCH_GAP and gaps[0][0] >= 720 and gaps[0][1] <= 900):
+        raise ValueError('A gap must last 30 to 60 minutes, start at 12:00 or later and end by 15:00.')
+    if not 540 <= worked < 570 or plan.totalHours != clock(worked):
         raise ValueError('Total hours must match the rows and be at least 09:00 but below 09:30.')
