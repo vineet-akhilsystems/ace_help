@@ -475,6 +475,25 @@ def test_watch_tick_records_the_day_start_and_passes_it(monkeypatch, tmp_path):
     assert app_rules.DAY_START_FILE.read_text() and seen['start'] == '08:15'
 
 
+def test_watch_tick_passes_the_lunch_break_to_the_watcher(monkeypatch, tmp_path):
+    from datetime import date, datetime
+    for value, expected in (('13:00', True), ('off', False)):
+        seen = {}
+
+        def run_once(client, now, today, start, state, agent, override='', lunch=False):
+            seen['lunch'] = lunch
+            return []
+        monkeypatch.setenv('ACE_LUNCH', value)
+        monkeypatch.setattr(launcher, 'daily_wanted', lambda: True)
+        monkeypatch.setattr(launcher, 'STATE_FILE', tmp_path / 'daily_watch.json')
+        monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: True)
+        monkeypatch.setattr(launcher, 'today_ist', lambda: date(2026, 12, 1))
+        monkeypatch.setattr(launcher, 'run_once', run_once)
+        launcher.watch_tick('http://x', {}, lambda: datetime(2026, 12, 1, 9), FakeClient(False),
+                            lambda u: None, lambda *a: None)
+        assert seen['lunch'] is expected
+
+
 def test_watch_tick_survives_a_failed_start_record(monkeypatch, tmp_path):
     from datetime import date
     logged, seen = [], {}

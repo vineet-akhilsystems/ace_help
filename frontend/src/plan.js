@@ -15,6 +15,7 @@ export function adjustLongDay(plan) {
   if (!tasks.length) return plan;
   const sum = workSum(tasks);
   if (!Number.isFinite(sum) || sum < 570) return plan;
+  if (tasks.some((task, i) => i && minute(task.start) < minute(tasks[i - 1].end))) return plan;
   const last = tasks.at(-1);
   const adjustedEnd = minute(last.end) - (sum - 555);
   if (minute(last.start) >= adjustedEnd) return plan;

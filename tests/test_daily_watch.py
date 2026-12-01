@@ -14,6 +14,19 @@ def test_shift_end_and_catchup_start():
     assert daily_watch.shift_end('09:45') == time(19)
     assert daily_watch.shift_end('10:30') == time(19, 45)
     assert daily_watch.shift_end('09:45', '17:30') == time(17, 30)
+
+
+def test_shift_end_waits_an_hour_more_with_a_lunch_break():
+    assert daily_watch.shift_end('08:45', lunch=True) == time(19)
+    assert daily_watch.shift_end('09:45', lunch=True) == time(20)
+    assert daily_watch.shift_end('09:45', '17:30', lunch=True) == time(17, 30)
+
+
+def test_due_items_evening_uses_the_lunch_hour():
+    today = date(2026, 12, 1)
+    ids = lambda now, lunch: [i.slot for i in due_items(now, today, '08:45', {}, lunch=lunch) if i.slot == 'evening']
+    assert ids(at(today, 18, 30), False) == ['evening'] and ids(at(today, 18, 30), True) == []
+    assert ids(at(today, 19), True) == ['evening']
     assert daily_watch.catchup_start('08:45') == time(8, 15)
     assert daily_watch.catchup_start('09:45') == time(9, 15)
     assert daily_watch.catchup_start('10:30') == time(10)

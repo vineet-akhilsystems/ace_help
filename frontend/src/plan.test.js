@@ -235,4 +235,8 @@ describe('lunch gap validation',()=>{
     const ok={date:'2026-12-01',totalHours:'09:15',tasks:[row('09:45','13:00'),row('14:00','20:00')]};
     expect(adjustLongDay(ok)).toBe(ok);
   });
+  it('adjustLongDay leaves overlapping or out-of-order rows alone',()=>{
+    const overlap={date:'2026-12-01',totalHours:'09:45',tasks:[row('09:45','15:00'),row('14:00','19:30')]};
+    expect(adjustLongDay(overlap)).toBe(overlap);
+  });
 });

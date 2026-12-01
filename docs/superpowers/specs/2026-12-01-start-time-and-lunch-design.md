@@ -23,7 +23,8 @@ rows with no lunch. People start at other times and take lunch.
 - **Validation** (backend `validate_day`, frontend `validation`): rows in order; at most **one** gap, 30–60 minutes,
   starting at or after 12:00 and ending at or before 15:00; no overlaps; work total (sum of rows) ≥ 09:00 and < 09:30;
   `totalHours` = sum of rows. A day without a gap is still valid.
-- **Evening draft time** = start + 9 h 15 min (unchanged for the old shifts: 18:00 / 19:00), using the day's start
+- **Evening draft time** = start + 9 h 15 min (unchanged for the old shifts: 18:00 / 19:00), +1 h when a lunch
+  break is set (asked 2026-12-01), using the day's start
   (recorded PC time when that mode is on). Catch-up from start − 30 min. `ACE_DAILY_WATCH_AT` still overrides.
 - `/health.shift` keeps `{start, earliest, latest}` (today's) and adds `lunch` (`"HH:MM"` or null).
 

@@ -8,7 +8,7 @@ description: Use when testing or changing the end-of-shift auto-draft, the morni
 ## How the pieces fit
 
 The launcher runs `watch_daily` (`backend/launcher.py`) in a thread; every 5 minutes `watch_tick` asks
-`backend/daily_watch.py` (`due_items`, `run_once`) which days are due: today at day start + 9:15, and the last 3
+`backend/daily_watch.py` (`due_items`, `run_once`) which days are due: today at day start + 9:15 (+1 h when a lunch break is set, asked 2026-12-01), and the last 3
 working days from day start − 0:30. The day start is `app_rules.day_start` (the start setting, or with
 `ACE_START_FROM_PC` the switch-on time the watcher recorded in `runtime/day_start.json`). Each day is checked and drafted through the backend over HTTP. `message()` is
 shown with `backend/notify.py`; then `review_day()` picks the day to look at: if `/health` says `pageOpen` the watcher

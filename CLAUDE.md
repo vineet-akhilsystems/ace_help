@@ -35,7 +35,7 @@ All commands from the repo root in PowerShell unless noted. Python is always the
   (except the page's background polls, `BACKGROUND_POLLS`); anything long-running must show up there or a restart
   can cut it off. A version the restart could not apply is kept in `runtime/self_update.json` and not retried.
   Daily watcher (`backend/daily_watch.py`, started by the launcher as `watch_daily`, a tick every 5 min, first one
-  60 s after start): drafts today once the shift has ended (day start + 9:15; `ACE_DAILY_WATCH_AT=HH:MM`
+  60 s after start): drafts today once the shift has ended (day start + 9:15, +1 h when a lunch break is set (asked 2026-12-01); `ACE_DAILY_WATCH_AT=HH:MM`
   overrides it for tests) and catches up the last 3 working days from day start − 0:30 (day start: `app_rules.day_start`, the recorded PC time in `runtime/day_start.json` or the start setting). It notifies (`backend/notify.py`),
   then opens `/?review=DATE` in the browser, or sets `pendingReview` (`POST /review`) when an app page is open
   (`/health` `pageOpen`, kept alive by the page's `/health?page=1` poll). State: `runtime/daily_watch.json` (max 4 tries per
