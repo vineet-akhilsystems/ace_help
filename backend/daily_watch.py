@@ -255,14 +255,15 @@ def run_once(client, now: datetime, today: date, shift: str, state: dict, prefer
 
 
 SENTENCES = (
-    ('drafted', 'Your ACE timesheet for {dates} is drafted. Review it and press Fill.'),
-    ('no_agent', "{dates} isn't filled in ACE. Open ACE Assistant and type or speak your day."),
-    ('no_work', 'No work was found for {dates}. If you were on leave, mark it on the Dashboard; '
-                'otherwise type or speak your day.'),
-    ('partial', '{dates} is only partly filled in ACE. Finish it in ACE.'),
+    ('drafted', 'Your ACE timesheet{s} for {dates} {is} drafted. Review {it} and press Fill.'),
+    ('no_agent', "{dates} {is}n't filled in ACE. Open ACE Assistant and type or speak your day{s}."),
+    ('no_work', 'No work was found for {dates}. If you were on leave, mark {it} on the Dashboard; '
+                'otherwise type or speak your day{s}.'),
+    ('partial', '{dates} {is} only partly filled in ACE. Finish {it} in ACE.'),
     ('unreadable', 'ACE Assistant could not check {dates} in ACE (sign-in or network). '
-                   'Open ACE Assistant to check it.'),
+                   'Open ACE Assistant to check {it}.'),
 )
+SINGULAR, PLURAL = {'s': '', 'is': 'is', 'it': 'it'}, {'s': 's', 'is': 'are', 'it': 'them'}
 
 
 def _join(names: list[str]) -> str:
@@ -274,7 +275,8 @@ def message(outcomes: list[Outcome]) -> str | None:
     for kind, template in SENTENCES:
         days = sorted({o.day for o in outcomes if o.kind == kind})
         if days:
-            parts.append(template.format(dates=_join([d.strftime('%a %d %b') for d in days])))
+            words = SINGULAR if len(days) == 1 else PLURAL
+            parts.append(template.format(dates=_join([d.strftime('%a %d %b') for d in days]), **words))
     return ' '.join(parts) or None
 
 

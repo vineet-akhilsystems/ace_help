@@ -304,7 +304,7 @@ def test_one_notification_for_several_days():
         Outcome(date(2026, 12, 7), 'drafted'),
     ]
     assert message(out) == (
-        'Your ACE timesheet for Sat 05 Dec and Mon 07 Dec is drafted. Review it and press Fill. '
+        'Your ACE timesheets for Sat 05 Dec and Mon 07 Dec are drafted. Review them and press Fill. '
         "No work was found for Fri 04 Dec. If you were on leave, mark it on the Dashboard; "
         'otherwise type or speak your day.'
     )
@@ -314,9 +314,14 @@ def test_one_notification_for_several_days():
 def test_message_joins_three_dates_and_covers_every_kind():
     days = [date(2026, 12, 1), date(2026, 12, 2), date(2026, 12, 3)]
     assert message([Outcome(d, 'no_agent') for d in days]) == (
-        "Tue 01 Dec, Wed 02 Dec and Thu 03 Dec isn't filled in ACE. "
-        'Open ACE Assistant and type or speak your day.'
+        "Tue 01 Dec, Wed 02 Dec and Thu 03 Dec aren't filled in ACE. "
+        'Open ACE Assistant and type or speak your days.'
     )
+    assert message([Outcome(d, 'partial') for d in days[:2]]) == (
+        'Tue 01 Dec and Wed 02 Dec are only partly filled in ACE. Finish them in ACE.')
+    assert message([Outcome(d, 'unreadable') for d in days[:2]]) == (
+        'ACE Assistant could not check Tue 01 Dec and Wed 02 Dec in ACE (sign-in or network). '
+        'Open ACE Assistant to check them.')
     assert message([Outcome(days[0], 'partial')]) == 'Tue 01 Dec is only partly filled in ACE. Finish it in ACE.'
     assert message([Outcome(days[0], 'unreadable')]) == (
         'ACE Assistant could not check Tue 01 Dec in ACE (sign-in or network). Open ACE Assistant to check it.'
