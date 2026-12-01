@@ -50,7 +50,8 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
   const recorder = useRef(null), recordingTimer = useRef(null), streams = useRef(null), streamFeedRef = useRef(null);
   const pendingDraft = useRef(null);
   useEffect(() => {
-    api('/health').then(h => {setHealth(h); setDate(h.today); setToDate(h.today);}).catch(e => setError(e.message));
+    // Only fill dates nothing set yet: a review opened by the daily watcher may already have picked its day.
+    api('/health').then(h => {setHealth(h); setDate(d => d || h.today); setToDate(t => t || h.today);}).catch(e => setError(e.message));
   }, []);
   // The AI helpers here (again after Settings, where one may have been installed or picked first).
   useEffect(() => {
@@ -88,7 +89,7 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
     // Opened by the daily watcher: switch to that day and show its stored draft, unless switching would wipe edits
     // or stop running work; then keep the current view and offer the draft (Load switches the date itself).
     const action = reviewAction({edited, busy: !!(busy || isStreamingPlan || fillAttempted || recording)});
-    if (action === 'load') {setRange(false); setDate(jump.date); setError('');}
+    if (action === 'load') {setRange(false); setDate(jump.date); setToDate(t => t || jump.date); setError('');}
     let active = true;
     (async () => {
       try {
