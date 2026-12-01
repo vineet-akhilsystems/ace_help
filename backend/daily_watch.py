@@ -3,6 +3,7 @@
 Pure decisions only (no network, browser or clock); the launcher thread calls these every tick.
 """
 import json
+import urllib.request
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -78,3 +79,155 @@ def save_state(path: Path, state: dict, today: date) -> None:
         'tries': {i: n for i, n in state.get('tries', {}).items() if _recent(i, today)},
     }
     path.write_text(json.dumps(kept, indent=2), encoding='utf-8')
+
+
+class BackendClient:
+    """The few backend calls the watcher needs. Every failure answers None/False, never raises."""
+
+    def __init__(self, url: str):
+        self.url = url.rstrip('/')
+
+    def _request(self, path: str, body: dict | None):
+        data = None if body is None else json.dumps(body).encode('utf-8')
+        headers = {'X-ACE-Client': '1'}
+        if data is not None:
+            headers['Content-Type'] = 'application/json'
+        return urllib.request.Request(self.url + path, data=data, headers=headers)
+
+    def _json(self, path: str, body: dict | None, timeout: float):
+        try:
+            with urllib.request.urlopen(self._request(path, body), timeout=timeout) as resp:
+                if not 200 <= getattr(resp, 'status', 200) < 300:
+                    return None
+                return json.loads(resp.read().decode('utf-8'))
+        except (OSError, ValueError):
+            return None
+
+    def check_day(self, day: date) -> dict | None:
+        return self._json('/status/check-day', {'day': day.isoformat()}, 180)
+
+    def drafts(self) -> list[dict] | None:
+        return self._json('/agent/drafts', None, 30)
+
+    def agents(self) -> list[dict] | None:
+        return self._json('/agent/agents', None, 30)
+
+    def draft(self, agent: str, day: date) -> dict | None:
+        req = self._request('/agent/draft-stream', {'fromDate': day.isoformat(), 'agent': agent})
+        try:
+            with urllib.request.urlopen(req, timeout=1200) as resp:
+                for raw in resp:
+                    line = raw.decode('utf-8', 'replace').strip()
+                    if not line.startswith('data:'):
+                        continue
+                    event = json.loads(line[5:])
+                    if event.get('type') == 'result':
+                        return event
+                    if event.get('type') == 'error':
+                        return None
+        except (OSError, ValueError):
+            return None
+        return None
+
+    def page_open(self) -> bool:
+        body = self._json('/health', None, 10)
+        return bool(isinstance(body, dict) and body.get('pageOpen'))
+
+    def review(self, day: date) -> bool:
+        return self._json('/review', {'day': day.isoformat()}, 30) is not None
+
+
+class Outcome(NamedTuple):
+    day: date
+    kind: str  # 'drafted', 'no_agent', 'no_work', 'partial', 'unreadable'
+
+
+QUIET = ('filled', 'leave', 'weekend', 'future')
+
+
+def _pick_agent(client, preferred: str) -> str | None:
+    usable = [a for a in (client.agents() or []) if a.get('installed') and a.get('verified')]
+    for a in usable:
+        if a.get('id') == preferred:
+            return preferred
+    return usable[0]['id'] if usable else None
+
+
+def _handle_day(client, day: date, preferred: str) -> tuple[bool, str | None, str]:
+    """(finished, outcome kind, kind to report if the retries run out). Unfinished means try again later."""
+    checked = client.check_day(day)
+    status = (checked or {}).get('status', 'unchecked')
+    if status == 'unchecked':
+        return False, None, 'unreadable'
+    if status in QUIET:
+        return True, None, ''
+    if status == 'partial':
+        return True, 'partial', ''
+    iso = day.isoformat()  # missing or failed
+    if any(d.get('date') == iso for d in client.drafts() or []):
+        return True, 'drafted', ''
+    agent = _pick_agent(client, preferred)
+    if agent is None:
+        return True, 'no_agent', ''
+    result = client.draft(agent, day)
+    if result is None:
+        return False, None, 'no_agent'
+    if result.get('plans'):
+        return True, 'drafted', ''
+    if iso in result.get('noWork', []):
+        return True, 'no_work', ''
+    if result.get('failed'):
+        return True, 'no_agent', ''
+    return True, None, ''
+
+
+def run_once(client, now: datetime, today: date, shift: str, state: dict, preferred_agent: str,
+             override: str = '') -> list[Outcome]:
+    """Check each due day in ACE and draft the empty ones. Updates `state` (the caller saves it)."""
+    outcomes: list[Outcome] = []
+    handled: dict[date, tuple[bool, str | None]] = {}
+    for item in due_items(now, today, shift, state, override):
+        if item.day in handled:  # already dealt with in this run
+            finished, _ = handled[item.day]
+        else:
+            finished, kind, exhausted = _handle_day(client, item.day, preferred_agent)
+            if not finished:
+                tries = state.setdefault('tries', {})
+                tries[item.id] = tries.get(item.id, 0) + 1
+                if tries[item.id] >= MAX_TRIES:
+                    finished, kind = True, exhausted
+            if kind:
+                outcomes.append(Outcome(item.day, kind))
+            handled[item.day] = (finished, kind)
+        if finished:
+            state.setdefault('done', []).append(item.id)
+    return outcomes
+
+
+SENTENCES = (
+    ('drafted', 'Your ACE timesheet for {dates} is drafted. Review it and press Fill.'),
+    ('no_agent', "{dates} isn't filled in ACE. Open ACE Assistant and type or speak your day."),
+    ('no_work', 'No work was found for {dates}. If you were on leave, mark it on the Dashboard; '
+                'otherwise type or speak your day.'),
+    ('partial', '{dates} is only partly filled in ACE. Finish it in ACE.'),
+    ('unreadable', 'ACE Assistant could not check {dates} in ACE (sign-in or network). '
+                   'Open ACE Assistant to check it.'),
+)
+
+
+def _join(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
+def message(outcomes: list[Outcome]) -> str | None:
+    parts = []
+    for kind, template in SENTENCES:
+        days = sorted({o.day for o in outcomes if o.kind == kind})
+        if days:
+            parts.append(template.format(dates=_join([d.strftime('%a %d %b') for d in days])))
+    return ' '.join(parts) or None
+
+
+def review_day(outcomes: list[Outcome]) -> date | None:
+    days = [o.day for o in outcomes if o.kind in ('drafted', 'no_agent', 'no_work')]
+    return min(days) if days else None
