@@ -34,6 +34,14 @@ All commands from the repo root in PowerShell unless noted. Python is always the
   in `runtime/app.log`). `main.app_busy` also counts open visible ACE tabs and any request in the last 15 minutes
   (except the page's background polls, `BACKGROUND_POLLS`); anything long-running must show up there or a restart
   can cut it off. A version the restart could not apply is kept in `runtime/self_update.json` and not retried.
+  Daily watcher (`backend/daily_watch.py`, started by the launcher as `watch_daily`, a tick every 5 min, first one
+  60 s after start): drafts today once the shift has ended (18:00, or 19:00 for `ACE_SHIFT=10`; `ACE_DAILY_WATCH_AT=HH:MM`
+  overrides it for tests) and catches up the last 3 working days from 08:15 / 09:15. It notifies (`backend/notify.py`),
+  then opens `/?review=DATE` in the browser, or sets `pendingReview` (`POST /review`) when an app page is open
+  (`/health` `pageOpen`, kept alive by the page's `/health?page=1` poll). State: `runtime/daily_watch.json` (max 4 tries per
+  item per day). The launcher also keeps a start-at-sign-in entry (`backend/autostart.py`: Run key / LaunchAgent /
+  `.desktop`; it runs `backend.launcher --background`, which opens no browser) in step with `ACE_REMINDER`. Saving
+  rules are unchanged: the watcher only drafts; the user reviews and fills.
 - `start.ps1` runs `update.ps1` first and only reinstalls/rebuilds when `HEAD` differs from `runtime/built.txt` or the
   tree is dirty (`-Rebuild` forces it, `-Open` opens the browser). Colleagues' copies track `main`, so merging to
   `main` is a release. Never put personal settings in tracked files: they belong in `.env` / `runtime/`.
@@ -77,8 +85,8 @@ reads them with `streamEvents` in `frontend/src/api.js`).
 - `app_settings.py` — the Settings tab (`GET/POST /settings`, `/settings/pick-folder`): ACE login, `ACE_ASSIGNEE`,
   `AGENT_CONTEXT_SOURCES` (`none` when all are off), `AGENT_SCAN_ROOT`, `AGENT_DEFAULT`, Sarvam key, written to `.env`
   with `save_setting` (values quoted so passwords survive; `.env` is read with `interpolate=False`). Secrets are
-  write-only. Also `ACE_HIDDEN_TABS` (ideas/tasks/assign a person does not use) and `ACE_REMINDER` (the launcher's
-  daily tray reminder, `watch_reminders`). Until a login and name are saved the frontend shows the three-step
+  write-only. Also `ACE_HIDDEN_TABS` (ideas/tasks/assign a person does not use) and `ACE_REMINDER` (the daily
+  watcher and start at sign-in; default on). Until a login and name are saved the frontend shows the three-step
   `welcome.jsx` instead of the tabs; `POST /settings/test-login` signs in once in a throwaway hidden browser.
   Without an AI helper, `POST /plan/notes` (`planner.notes_to_items`) turns notes into rows, one per line.
   A new PC starts with Documents, Desktop and Downloads (`app_settings.known_folder`) and every source on; whole
@@ -177,6 +185,7 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
 | `testing-voice-transcription` | `/transcribe`, Sarvam, generating test speech |
 | `optimizing-agent-prompts` | improving agent prompts with a fixed test set |
 | `extending-ace-assistant` | adding endpoints, tabs, cross-tab flows, settings |
+| `testing-daily-watch` | the end-of-shift auto-draft, morning catch-up, start at sign-in, review pop-up |
 | `creating-project-skills` | adding or updating these skills |
 
 `agent/ace-timesheet/SKILL.md` is not a developer skill: it instructs the read-only drafting agents.
