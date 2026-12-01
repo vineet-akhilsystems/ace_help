@@ -200,3 +200,31 @@ describe('ownWorkDefaults', () => {
     expect(ownWorkDefaults({client: '', module: null}).client).toBe('Augastam (New Product)');
   });
 });
+describe('lunch gap validation',()=>{
+  const row=(start,end)=>({description:'Work',start,end});
+  const day=tasks=>[{date:'2026-12-01',tasks}];
+  it('accepts a day with no gap',()=>expect(validation(day([row('09:45','18:45')]))).toEqual([]));
+  it('accepts a 13:00-14:00 gap when rows add up to 9 hours',()=>
+    expect(validation(day([row('09:45','13:00'),row('14:00','19:45')]))).toEqual([]));
+  it('rejects a gap that starts before 12:00',()=>
+    expect(validation(day([row('09:45','10:00'),row('11:00','19:45')])).length).toBeGreaterThan(0));
+  it('rejects two gaps',()=>
+    expect(validation(day([row('09:45','12:30'),row('13:00','15:00'),row('15:30','19:45')])).length).toBeGreaterThan(0));
+  it('rejects a gap longer than 60 minutes or shorter than 30',()=>{
+    expect(validation(day([row('09:45','13:00'),row('14:15','20:00')])).length).toBeGreaterThan(0);
+    expect(validation(day([row('09:45','13:00'),row('13:15','19:00')])).length).toBeGreaterThan(0);
+  });
+  it('rejects a gap that ends after 15:00',()=>
+    expect(validation(day([row('09:45','14:30'),row('15:30','19:45')])).length).toBeGreaterThan(0));
+  it('counts only the rows toward the total',()=>{
+    expect(validation(day([row('09:45','13:00'),row('14:00','19:15')])).length).toBeGreaterThan(0);
+  });
+  it('adjustLongDay uses the work sum and keeps the gap',()=>{
+    const plan={date:'2026-12-01',totalHours:'09:30',tasks:[row('09:45','13:00'),row('14:00','20:15')]};
+    const out=adjustLongDay(plan);
+    expect(out.tasks.at(-1).end).toBe('20:00');
+    expect(out.totalHours).toBe('09:15');
+    const ok={date:'2026-12-01',totalHours:'09:15',tasks:[row('09:45','13:00'),row('14:00','20:00')]};
+    expect(adjustLongDay(ok)).toBe(ok);
+  });
+});

@@ -19,11 +19,15 @@ export function settingsProblems(form, passwordSaved) {
   return problems;
 }
 
+// Lunch break choices: 'off', then 12:00 to 14:00 in 15-minute steps.
+export const LUNCH_OPTIONS = ['off', ...Array.from({length: 9}, (_, i) => clock(720 + i * 15))];
+function clock(m) { return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; }
+
 // The settings sent to POST /settings from what the server returned plus the user's edits.
 export function settingsPayload(form) {
   return {username: form.username.trim(), password: form.password, name: form.name.trim(),
     gitAuthor: form.gitAuthor.trim(), sources: form.sources, folders: form.folders, agent: form.agent,
-    speechKey: form.speechKey.trim(), autoSave: !!form.autoSave, shift: form.shift === '9' ? '9' : '10',
+    speechKey: form.speechKey.trim(), autoSave: !!form.autoSave, start: form.start, startFromPc: !!form.startFromPc, lunch: form.lunch || 'off',
     tsClient: form.tsClient.trim(), tsModule: form.tsModule.trim(), tsTaskName: form.tsTaskName,
     hiddenTabs: form.hiddenTabs || [], reminder: form.reminder !== false};
 }
@@ -32,7 +36,8 @@ export function formFrom(settings) {
   return {username: settings.username || '', password: '', name: settings.name || '',
     gitAuthor: settings.gitAuthor || '', folders: settings.folders || [], agent: settings.agent || '',
     sources: (settings.sources || []).filter(s => s.on && s.available).map(s => s.id), speechKey: '', autoSave: !!settings.autoSave,
-    shift: settings.shift === '9' ? '9' : '10',
+    start: settings.start || (settings.shift === '9' ? '08:45' : '09:45'), startFromPc: !!settings.startFromPc,
+    lunch: settings.lunch || 'off',
     // Your own ACE timesheet fields; the defaults are the developers' values.
     tsClient: settings.tsClient || 'Augastam (New Product)', tsModule: settings.tsModule || 'Augastam ai',
     tsTaskName: settings.tsTaskName || 'New Requirement',

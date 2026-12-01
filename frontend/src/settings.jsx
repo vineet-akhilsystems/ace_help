@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {api} from './api';
-import {OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems, toggleFolder} from './settings';
+import {LUNCH_OPTIONS, OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems, toggleFolder} from './settings';
 import {PageHeader} from './layout';
 import {AiTools} from './ai-tools';
 
@@ -139,11 +139,16 @@ export function Settings({modeSwitch, onSaved}) {
 
       <section id="settings-timesheet" className="panel dash-summary">
         <h3>Timesheet</h3>
-        <p className="dash-muted"><b>Your shift</b></p>
-        {[['9', '9 am – 6 pm'], ['10', '10 am – 7 pm']].map(([value, label]) => <label key={value} className="check">
-          <input type="radio" name="shift" checked={form.shift === value} onChange={() => set({shift: value})}/>{label}
-        </label>)}
-        <small>Your timesheet starts 15 minutes before your shift: 08:45 or 09:45.</small>
+        <p className="dash-muted"><b>Your start time</b></p>
+        <input type="time" min="07:00" max="12:00" step="300" value={form.start} onChange={e => set({start: e.target.value})}/>
+        <small>Your first row starts at this time.</small>
+        <label className="check"><input type="checkbox" checked={!!form.startFromPc} onChange={e => set({startFromPc: e.target.checked})}/>Start from when my PC is switched on</label>
+        <small>ACE Assistant notes the first time it runs each morning and starts that day's timesheet then.</small>
+        <p className="dash-muted"><b>Lunch break</b></p>
+        <select value={form.lunch} onChange={e => set({lunch: e.target.value})}>
+          {LUNCH_OPTIONS.map(v => <option key={v} value={v}>{v === 'off' ? 'No lunch break' : v}</option>)}
+        </select>
+        <small>A 60-minute gap in your timesheet. You still get 9 hours of work rows.</small>
         <p className="dash-muted"><b>Your timesheet rows in ACE</b></p>
         <div className="settings-grid">
           <label>Name of Client<input list="settings-clients" value={form.tsClient}

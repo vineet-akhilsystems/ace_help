@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {api} from './api';
-import {OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems} from './settings';
+import {LUNCH_OPTIONS, OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems} from './settings';
 import {AiTools} from './ai-tools';
 
 const STEPS = ['Sign in to ACE', 'Your timesheet', 'AI helper', 'Tabs'];
@@ -96,11 +96,14 @@ export function Welcome({onDone, version = ''}) {
 
       {step === 1 && <section>
         {loginOk && <div role="status" className="covered">✓ {loginOk}</div>}
-        <p><b>Your shift</b></p>
-        {[['9', '9 am – 6 pm'], ['10', '10 am – 7 pm']].map(([value, label]) => <label key={value} className="check">
-          <input type="radio" name="welcome-shift" checked={form.shift === value} onChange={() => set({shift: value})}/>{label}
-        </label>)}
-        <small>Your timesheet starts 15 minutes before your shift: 08:45 or 09:45.</small>
+        <p><b>Your start time</b></p>
+        <input type="time" min="07:00" max="12:00" step="300" value={form.start} onChange={e => set({start: e.target.value})}/>
+        <small>Your first row starts at this time.</small>
+        <p><b>Lunch break</b></p>
+        <select value={form.lunch} onChange={e => set({lunch: e.target.value})}>
+          {LUNCH_OPTIONS.map(v => <option key={v} value={v}>{v === 'off' ? 'No lunch break' : v}</option>)}
+        </select>
+        <small>A 60-minute gap in your timesheet. You still get 9 hours of work rows.</small>
         <p><b>What your timesheet rows say in ACE</b></p>
         <div className="settings-grid">
           <label>Name of Client<input list="welcome-clients" value={form.tsClient} onChange={e => set({tsClient: e.target.value})}/></label>

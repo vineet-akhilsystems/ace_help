@@ -30,15 +30,6 @@ describe('formFrom', () => {
   });
 });
 
-describe('shift', () => {
-  it('defaults to 10 and is sent in the payload', () => {
-    expect(formFrom({username: 'asha'}).shift).toBe('10');
-    expect(formFrom({username: 'asha', shift: '9'}).shift).toBe('9');
-    expect(settingsPayload(formFrom({username: 'asha', shift: '9'})).shift).toBe('9');
-    expect(settingsPayload(formFrom({username: 'asha'})).shift).toBe('10');
-  });
-});
-
 describe('autoSave', () => {
   it('is read into the form and sent in the payload', () => {
     const form = formFrom({username: 'asha', autoSave: true});
@@ -104,5 +95,15 @@ describe('versionLine', () => {
   it('names the number, the date of the code and the commit', () => {
     expect(versionLine({number: '1.58', date: '2026-11-28', commit: 'a4f0436'})).toBe('Version 1.58 · 28 Nov 2026 · a4f0436');
     expect(versionLine(null)).toBe('');
+  });
+});
+
+describe('start time and lunch', () => {
+  it('defaults and round trip', () => {
+    expect(formFrom({username: 'asha'})).toMatchObject({start: '09:45', startFromPc: false, lunch: 'off'});
+    expect(formFrom({username: 'asha', shift: '9'}).start).toBe('08:45');
+    const form = formFrom({username: 'asha', start: '08:30', startFromPc: true, lunch: '13:00'});
+    expect(settingsPayload(form)).toMatchObject({start: '08:30', startFromPc: true, lunch: '13:00'});
+    expect(settingsPayload(form)).not.toHaveProperty('shift');
   });
 });
