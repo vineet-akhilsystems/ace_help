@@ -1,5 +1,5 @@
 """Timing and state decisions of the daily watcher. Pure: no clock, network or browser."""
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 from backend import daily_watch
 from backend.daily_watch import Item, due_items
@@ -77,6 +77,8 @@ def test_state_roundtrip_and_pruning(tmp_path):
 
 import io
 import json
+import http.client
+import urllib.error
 import urllib.request
 
 from backend.daily_watch import Outcome, run_once, message, review_day, BackendClient, item_id
@@ -99,7 +101,9 @@ class FakeClient:
         return None if status is None else {'date': day.isoformat(), 'status': status}
 
     def drafts(self):
-        return [{'date': d.isoformat()} for d in self.stored]
+        # a plain date was drafted this evening; (date, createdAt) gives the stored time
+        return [{'date': d.isoformat(), 'createdAt': at(TODAY, 19, 2).astimezone().isoformat()}
+                if isinstance(d, date) else {'date': d[0].isoformat(), 'createdAt': d[1]} for d in self.stored]
 
     def agents(self):
         return self.agent_list
@@ -145,6 +149,24 @@ def test_existing_draft_is_not_redrafted():
     assert calls_named(c, 'draft') == []
 
 
+def test_evening_redrafts_a_draft_made_before_the_shift_end():
+    morning = at(TODAY, 11).astimezone().astimezone(timezone.utc).isoformat()
+    c = FakeClient(['missing'], drafts=[(TODAY, morning)], draft=drafted_result())
+    out, _ = run(c)
+    assert out == [Outcome(TODAY, 'drafted')]
+    assert calls_named(c, 'draft') == [('draft', 'claude', TODAY)]
+
+
+def test_catchup_uses_any_stored_draft():
+    day = date(2026, 11, 30)
+    old = at(day, 10).astimezone().astimezone(timezone.utc).isoformat()
+    state = {'done': [], 'tries': {}}
+    c = FakeClient(['missing'], drafts=[(d, old) for d in (day, date(2026, 11, 28), date(2026, 11, 27))])
+    out = run_once(c, at(TODAY, 10), TODAY, '10', state, 'claude')
+    assert Outcome(day, 'drafted') in out
+    assert calls_named(c, 'draft') == []
+
+
 def test_leave_and_filled_are_quiet():
     c = FakeClient(['leave'])
     out, state = run(c)
@@ -181,6 +203,30 @@ def test_unreadable_after_four_tries():
     out, _ = run(c, state)
     assert Outcome(TODAY, 'unreadable') in out
     assert eid in state['done']
+
+
+def test_unreadable_ace_is_asked_once_per_run():
+    """A wrong password or no network: one sign-in try per tick, and every waiting day counts a try."""
+    c = FakeClient([None])
+    state = {'done': [], 'tries': {}}
+    items = due_items(at(TODAY, 10), TODAY, '10', state)
+    assert len(items) == 3  # the catch-up days only
+    for n in range(1, 4):
+        assert run_once(c, at(TODAY, 10), TODAY, '10', state, 'claude') == []
+        assert len(calls_named(c, 'check_day')) == n
+        assert state['tries'] == {i.id: n for i in items}
+    out = run_once(c, at(TODAY, 10), TODAY, '10', state, 'claude')
+    assert len(calls_named(c, 'check_day')) == 4
+    assert sorted(out) == sorted(Outcome(i.day, 'unreadable') for i in items)
+    assert all(i.id in state['done'] for i in items)
+
+
+def test_busy_ace_stops_the_run_without_a_try():
+    c = FakeClient(['busy'])
+    state = {'done': [], 'tries': {}}
+    assert run_once(c, at(TODAY, 10), TODAY, '10', state, 'claude') == []
+    assert len(calls_named(c, 'check_day')) == 1
+    assert state == {'done': [], 'tries': {}}
 
 
 def test_unchecked_counts_as_a_try():
@@ -348,3 +394,44 @@ def test_backend_client_failures_return_none(monkeypatch):
 
     monkeypatch.setattr(urllib.request, 'urlopen', lambda req, timeout=None: FakeResponse(b'not json'))
     assert client.check_day(TODAY) is None
+
+
+def http_error(code, detail):
+    return urllib.error.HTTPError('http://x', code, 'Conflict', {}, io.BytesIO(json.dumps({'detail': detail}).encode()))
+
+
+def test_check_day_answers_busy_when_ace_is_busy(monkeypatch):
+    client = BackendClient('http://x')
+
+    def answer(error):
+        def urlopen(req, timeout=None):
+            raise error
+        monkeypatch.setattr(urllib.request, 'urlopen', urlopen)
+
+    answer(http_error(409, 'ACE is busy: Filling 01 Dec (since 19:01). Wait for it to finish, or press Stop.'))
+    assert client.check_day(TODAY) == {'status': 'busy'}
+    answer(http_error(409, 'ACE is busy. Try again when it finishes.'))
+    assert client.check_day(TODAY) == {'status': 'busy'}
+    answer(http_error(409, 'ACE did not accept the user name or password.'))
+    assert client.check_day(TODAY) is None
+    answer(http_error(500, 'ACE is busy'))
+    assert client.check_day(TODAY) is None
+
+
+class DroppedStream(FakeResponse):
+    def __iter__(self):
+        yield b'data: {"type": "step"}\n'
+        raise http.client.IncompleteRead(b'')
+
+
+def test_dropped_stream_is_none(monkeypatch):
+    monkeypatch.setattr(urllib.request, 'urlopen', lambda req, timeout=None: DroppedStream(b''))
+    assert BackendClient('http://x').draft('claude', TODAY) is None
+
+
+def test_odd_stream_lines_are_skipped(monkeypatch):
+    body = b'data:\n\ndata: 5\n\ndata: not json\n\n' + stream_of({'type': 'result', 'plans': [1]}).read()
+    monkeypatch.setattr(urllib.request, 'urlopen', lambda req, timeout=None: FakeResponse(body))
+    assert BackendClient('http://x').draft('claude', TODAY) == {'type': 'result', 'plans': [1]}
+    monkeypatch.setattr(urllib.request, 'urlopen', lambda req, timeout=None: FakeResponse(b'data: []\n\n'))
+    assert BackendClient('http://x').draft('claude', TODAY) is None

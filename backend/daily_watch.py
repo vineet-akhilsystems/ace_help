@@ -2,7 +2,9 @@
 
 Pure decisions only (no network, browser or clock); the launcher thread calls these every tick.
 """
+import http.client
 import json
+import urllib.error
 import urllib.request
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -17,6 +19,7 @@ FIRST_TICK = 60
 CATCHUP_DAYS = 3
 KEEP_DAYS = 14
 STATE_FILE = RUNTIME / 'daily_watch.json'
+BUSY = 'ACE is busy'  # how app_session.busy_message starts: ACE is doing another job, not a failure
 
 
 class Item(NamedTuple):
@@ -104,7 +107,21 @@ class BackendClient:
             return None
 
     def check_day(self, day: date) -> dict | None:
-        return self._json('/status/check-day', {'day': day.isoformat()}, 180)
+        """The day's status, {'status': 'busy'} while ACE does another job, or None when it could not be read."""
+        try:
+            with urllib.request.urlopen(self._request('/status/check-day', {'day': day.isoformat()}),
+                                        timeout=180) as resp:
+                return json.loads(resp.read().decode('utf-8'))
+        except urllib.error.HTTPError as exc:
+            if exc.code != 409:
+                return None
+            try:
+                detail = json.loads(exc.read().decode('utf-8')).get('detail', '')
+            except (OSError, ValueError, AttributeError):
+                return None
+            return {'status': 'busy'} if str(detail).startswith(BUSY) else None
+        except (OSError, ValueError):
+            return None
 
     def drafts(self) -> list[dict] | None:
         return self._json('/agent/drafts', None, 30)
@@ -120,12 +137,17 @@ class BackendClient:
                     line = raw.decode('utf-8', 'replace').strip()
                     if not line.startswith('data:'):
                         continue
-                    event = json.loads(line[5:])
+                    try:
+                        event = json.loads(line[5:])
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
                     if event.get('type') == 'result':
                         return event
                     if event.get('type') == 'error':
                         return None
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):  # HTTPException: the stream dropped mid-way
             return None
         return None
 
@@ -153,10 +175,25 @@ def _pick_agent(client, preferred: str) -> str | None:
     return usable[0]['id'] if usable else None
 
 
-def _handle_day(client, day: date, preferred: str) -> tuple[bool, str | None, str]:
-    """(finished, outcome kind, kind to report if the retries run out). Unfinished means try again later."""
+def _made_after(draft: dict, since: datetime | None) -> bool:
+    if since is None:
+        return True
+    try:
+        return datetime.fromisoformat(draft['createdAt']).astimezone() >= since
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _handle_day(client, day: date, preferred: str, since: datetime | None = None) -> tuple[bool, str | None, str]:
+    """(finished, outcome kind, kind to report if the retries run out). Unfinished means try again later.
+
+    A stored draft counts only when made at or after `since` (the evening draft must be from this evening).
+    'busy' as the third value: ACE is doing another job, so stop this run and count nothing.
+    """
     checked = client.check_day(day)
     status = (checked or {}).get('status', 'unchecked')
+    if status == 'busy':
+        return False, None, 'busy'
     if status == 'unchecked':
         return False, None, 'unreadable'
     if status in QUIET:
@@ -164,7 +201,7 @@ def _handle_day(client, day: date, preferred: str) -> tuple[bool, str | None, st
     if status == 'partial':
         return True, 'partial', ''
     iso = day.isoformat()  # missing or failed
-    if any(d.get('date') == iso for d in client.drafts() or []):
+    if any(d.get('date') == iso and _made_after(d, since) for d in client.drafts() or []):
         return True, 'drafted', ''
     agent = _pick_agent(client, preferred)
     if agent is None:
@@ -186,16 +223,29 @@ def run_once(client, now: datetime, today: date, shift: str, state: dict, prefer
     """Check each due day in ACE and draft the empty ones. Updates `state` (the caller saves it)."""
     outcomes: list[Outcome] = []
     handled: dict[date, tuple[bool, str | None]] = {}
+    tries = state.setdefault('tries', {})
+    unreadable = False  # ACE could not be read: no more sign-in attempts this run
+
+    def count_try(item: Item, exhausted: str) -> tuple[bool, str | None]:
+        tries[item.id] = tries.get(item.id, 0) + 1
+        return (True, exhausted) if tries[item.id] >= MAX_TRIES else (False, None)
+
+    evening_since = datetime.combine(today, shift_end(shift, override)).astimezone()
     for item in due_items(now, today, shift, state, override):
-        if item.day in handled:  # already dealt with in this run
+        if unreadable:
+            finished, kind = count_try(item, 'unreadable')
+            if kind:
+                outcomes.append(Outcome(item.day, kind))
+        elif item.day in handled:  # already dealt with in this run
             finished, _ = handled[item.day]
         else:
-            finished, kind, exhausted = _handle_day(client, item.day, preferred_agent)
+            since = evening_since if item.slot == 'evening' else None
+            finished, kind, exhausted = _handle_day(client, item.day, preferred_agent, since)
+            if exhausted == 'busy':
+                break
             if not finished:
-                tries = state.setdefault('tries', {})
-                tries[item.id] = tries.get(item.id, 0) + 1
-                if tries[item.id] >= MAX_TRIES:
-                    finished, kind = True, exhausted
+                unreadable = exhausted == 'unreadable'
+                finished, kind = count_try(item, exhausted)
             if kind:
                 outcomes.append(Outcome(item.day, kind))
             handled[item.day] = (finished, kind)
