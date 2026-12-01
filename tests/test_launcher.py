@@ -317,6 +317,7 @@ def run_watch(monkeypatch, tmp_path, client, outcomes, wanted=True, ticks=1):
     monkeypatch.setattr(launcher, 'STATE_FILE', tmp_path / 'daily_watch.json')
     monkeypatch.setattr(launcher.autostart, 'sync', lambda on, **kw: synced.append(on))
     monkeypatch.setattr(launcher.autostart, 'is_enabled', lambda **kw: not wanted)
+    monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: not wanted)
     monkeypatch.setattr(launcher, 'run_once', lambda *a, **kw: calls.append(a) or outcomes)
     rounds = iter([True] * ticks + [False])
     launcher.watch_daily(None, 'http://x', {'icon': 'ICON'}, pause=lambda s, d: next(rounds),
@@ -362,12 +363,57 @@ def test_watch_daily_survives_a_bad_tick(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, 'STATE_FILE', tmp_path / 'daily_watch.json')
     monkeypatch.setattr(launcher.autostart, 'sync', lambda on, **kw: None)
     monkeypatch.setattr(launcher.autostart, 'is_enabled', lambda **kw: True)
+    monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: True)
     monkeypatch.setattr(launcher, 'run_once', run_once)
     sent, rounds = [], iter([True, True, False])
     from datetime import datetime
     launcher.watch_daily(None, 'http://x', {}, pause=lambda s, d: next(rounds), now=lambda: datetime(2026, 12, 1, 19, 30),
                          client=FakeClient(True), open_url=lambda u: None, send=lambda *a: sent.append(a))
     assert len(sent) == 1
+
+
+def tick_autostart(monkeypatch, wanted, enabled, current):
+    synced = []
+    monkeypatch.setattr(launcher, 'daily_wanted', lambda: wanted)
+    monkeypatch.setattr(launcher.autostart, 'sync', lambda on, **kw: synced.append(on))
+    monkeypatch.setattr(launcher.autostart, 'is_enabled', lambda **kw: enabled)
+    monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: current)
+    monkeypatch.setattr(launcher, 'run_once', lambda *a, **kw: [])
+    monkeypatch.setattr(launcher, 'load_state', lambda path: {'done': [], 'tries': {}})
+    monkeypatch.setattr(launcher, 'save_state', lambda *a: None)
+    launcher.watch_tick('http://x', {}, lambda: None, FakeClient(False), lambda u: None, lambda *a: None)
+    return synced
+
+
+def test_stale_sign_in_entry_is_rewritten(monkeypatch):
+    assert tick_autostart(monkeypatch, wanted=True, enabled=True, current=False) == [True]
+
+
+def test_current_sign_in_entry_is_left_alone(monkeypatch):
+    assert tick_autostart(monkeypatch, wanted=True, enabled=True, current=True) == []
+
+
+def test_sign_in_entry_removed_only_when_present(monkeypatch):
+    assert tick_autostart(monkeypatch, wanted=False, enabled=True, current=False) == [False]
+    assert tick_autostart(monkeypatch, wanted=False, enabled=False, current=False) == []
+
+
+def test_watch_state_is_saved_when_a_run_fails(monkeypatch, tmp_path):
+    from datetime import date
+    from backend import daily_watch
+    state_file = tmp_path / 'daily_watch.json'
+
+    def run_once(client, now, today, shift, state, *a):
+        state['tries']['catchup:2026-12-01:2026-11-30'] = 1
+        raise RuntimeError('agent crashed')
+    monkeypatch.setattr(launcher, 'daily_wanted', lambda: True)
+    monkeypatch.setattr(launcher, 'STATE_FILE', state_file)
+    monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: True)
+    monkeypatch.setattr(launcher, 'today_ist', lambda: date(2026, 12, 1))
+    monkeypatch.setattr(launcher, 'run_once', run_once)
+    with pytest.raises(RuntimeError):
+        launcher.watch_tick('http://x', {}, lambda: None, FakeClient(False), lambda u: None, lambda *a: None)
+    assert daily_watch.load_state(state_file)['tries'] == {'catchup:2026-12-01:2026-11-30': 1}
 
 
 def test_daily_wanted_needs_a_login_and_the_setting(monkeypatch):

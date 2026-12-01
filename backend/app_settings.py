@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from backend import autostart
 from backend.app_models import TASK_NAMES, StrictModel, ts_client, ts_module, ts_task_name
 from backend.config import RUNTIME, save_setting, setting, timesheet_autosave
 from backend.services import agent_runner, work_context
@@ -53,7 +54,7 @@ class SettingsUpdate(StrictModel):
     tsTaskName: str | None = None
     # Tabs a person does not use (HR rarely needs ticket tools); omitted: the saved choice stays.
     hiddenTabs: list[Literal['ideas', 'tasks', 'assign']] | None = None
-    reminder: bool | None = None  # tray reminder when the last working day is not filled
+    reminder: bool | None = None  # daily draft: draft unfilled days near the shift end, start at sign-in
 
 
 def ace_lists() -> dict:
@@ -94,7 +95,7 @@ def hidden_tabs() -> list[str]:
 
 
 def reminder_on() -> bool:
-    """The daily "last working day is not filled" tray reminder; on unless switched off."""
+    """The daily draft: near the end of the shift the app drafts an unfilled day and says so; on unless switched off."""
     return setting('ACE_REMINDER', '1').strip().lower() not in ('0', 'false', 'no', 'off')
 
 
@@ -227,6 +228,11 @@ def save_settings(update: SettingsUpdate, save=save_setting) -> dict:
         save('ACE_HIDDEN_TABS', ','.join(dict.fromkeys(update.hiddenTabs)))
     if update.reminder is not None:
         save('ACE_REMINDER', '1' if update.reminder else '0')
+    if update.reminder is False:  # no daily draft: stop starting at sign-in now, not at the watcher's next tick
+        try:
+            autostart.sync(False)
+        except OSError as exc:
+            print(f'[settings] could not remove start at sign-in: {exc!r}', flush=True)
     if update.speechKey:
         save('SARVAM_API_KEY', update.speechKey)
     if login_changed:

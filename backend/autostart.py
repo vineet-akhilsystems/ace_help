@@ -17,7 +17,7 @@ def _command(platform: str) -> list[str]:
         pythonw = ROOT / '.venv' / 'Scripts' / 'pythonw.exe'
         if pythonw.exists():
             python = str(pythonw)
-    return [python, '-m', 'backend.launcher', '--background']
+    return [python, str(ROOT / 'ace_assistant.pyw'), '--background']
 
 
 def _mac_path(home: Path) -> Path:
@@ -41,6 +41,22 @@ def _winreg(registry):
     return winreg
 
 
+def _mac_plist(command: list[str]) -> dict:
+    return {'Label': MAC_LABEL, 'ProgramArguments': command, 'WorkingDirectory': str(ROOT), 'RunAtLoad': True}
+
+
+def _desktop_text(command: list[str]) -> str:
+    return '\n'.join([
+        '[Desktop Entry]',
+        'Type=Application',
+        f'Name={NAME}',
+        'Exec=' + ' '.join(_desktop_arg(a) for a in command),
+        f'Path={ROOT}',
+        'X-GNOME-Autostart-enabled=true',
+        '',
+    ])
+
+
 def sync(on: bool, platform: str = sys.platform, home: Path = Path.home(), registry=None) -> None:
     """Make the sign-in entry match `on`. Idempotent; raises OSError when the entry cannot be written."""
     if platform == 'win32':
@@ -61,22 +77,9 @@ def sync(on: bool, platform: str = sys.platform, home: Path = Path.home(), regis
     path.parent.mkdir(parents=True, exist_ok=True)
     command = _command(platform)
     if platform == 'darwin':
-        path.write_bytes(plistlib.dumps({
-            'Label': MAC_LABEL,
-            'ProgramArguments': command,
-            'WorkingDirectory': str(ROOT),
-            'RunAtLoad': True,
-        }))
+        path.write_bytes(plistlib.dumps(_mac_plist(command)))
     else:
-        path.write_text('\n'.join([
-            '[Desktop Entry]',
-            'Type=Application',
-            f'Name={NAME}',
-            'Exec=' + ' '.join(_desktop_arg(a) for a in command),
-            f'Path={ROOT}',
-            'X-GNOME-Autostart-enabled=true',
-            '',
-        ]), encoding='utf-8')
+        path.write_text(_desktop_text(command), encoding='utf-8')
 
 
 def is_enabled(platform: str = sys.platform, home: Path = Path.home(), registry=None) -> bool:
@@ -89,3 +92,19 @@ def is_enabled(platform: str = sys.platform, home: Path = Path.home(), registry=
         except FileNotFoundError:
             return False
     return (_mac_path(home) if platform == 'darwin' else _linux_path(home)).exists()
+
+
+def is_current(platform: str = sys.platform, home: Path = Path.home(), registry=None) -> bool:
+    """The entry exists and is exactly what sync(True) writes now (not an old command or another folder)."""
+    command = _command(platform)
+    try:
+        if platform == 'win32':
+            reg = _winreg(registry)
+            with reg.OpenKey(reg.HKEY_CURRENT_USER, RUN_KEY, 0, reg.KEY_READ) as key:
+                value, _ = reg.QueryValueEx(key, NAME)
+            return value == subprocess.list2cmdline(command)
+        if platform == 'darwin':
+            return plistlib.loads(_mac_path(home).read_bytes()) == _mac_plist(command)
+        return _linux_path(home).read_text(encoding='utf-8') == _desktop_text(command)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return False

@@ -22,6 +22,14 @@ def test_a_value_cannot_add_lines_to_env():
         env_value('x\nACE_BASE_URL=http://evil')
 
 
+@pytest.fixture(autouse=True)
+def synced(monkeypatch):
+    """Never touch the real start-at-sign-in entry; record what save_settings asks for."""
+    calls = []
+    monkeypatch.setattr(app_settings.autostart, 'sync', lambda on, **kw: calls.append(on), raising=False)
+    return calls
+
+
 @pytest.fixture
 def env(monkeypatch, tmp_path):
     values = {'ACE_USERNAME': 'old', 'ACE_PASSWORD': 'pw'}
@@ -190,6 +198,25 @@ def test_hidden_tabs_and_reminder_are_saved_only_when_sent(env, tmp_path):
     assert saved['ACE_HIDDEN_TABS'] == 'ideas,assign' and saved['ACE_REMINDER'] == '0'
     with pytest.raises(ValueError):
         update(tmp_path, hiddenTabs=['dashboard'])  # the Dashboard, Timesheet and Settings always stay
+
+
+def test_switching_the_daily_draft_off_removes_the_sign_in_entry(env, tmp_path, synced):
+    save = lambda k, v: None
+    app_settings.save_settings(update(tmp_path), save=save)
+    app_settings.save_settings(update(tmp_path, reminder=True), save=save)
+    assert synced == []  # switching on is left to the watcher, which checks the login too
+    app_settings.save_settings(update(tmp_path, reminder=False), save=save)
+    assert synced == [False]
+
+
+def test_a_sign_in_entry_that_cannot_be_removed_does_not_stop_the_save(env, tmp_path, monkeypatch, capsys):
+    def refuse(on, **kw):
+        raise PermissionError('denied')
+    monkeypatch.setattr(app_settings.autostart, 'sync', refuse)
+    saved = {}
+    app_settings.save_settings(update(tmp_path, reminder=False), save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_REMINDER'] == '0'
+    assert 'start at sign-in' in capsys.readouterr().out
 
 
 def test_read_settings_reports_hidden_tabs_and_reminder(env):

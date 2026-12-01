@@ -228,7 +228,8 @@ def log_watch(text: str) -> None:
 def watch_tick(url: str, icon_holder: dict, now, client, open_url, send) -> None:
     wanted = daily_wanted()
     try:
-        if autostart.is_enabled() != wanted:
+        # An entry from another folder or an older version is rewritten, not just left because it exists.
+        if (not autostart.is_current()) if wanted else autostart.is_enabled():
             autostart.sync(wanted)
     except OSError as exc:
         log_watch(f'could not update start at sign-in: {exc!r}')
@@ -236,9 +237,11 @@ def watch_tick(url: str, icon_holder: dict, now, client, open_url, send) -> None
         return
     today = today_ist()
     state = load_state(STATE_FILE)
-    outcomes = run_once(client, now(), today, setting('ACE_SHIFT', '10'), state,
-                        setting('AGENT_DEFAULT', 'antigravity'), setting('ACE_DAILY_WATCH_AT'))
-    save_state(STATE_FILE, state, today)
+    try:
+        outcomes = run_once(client, now(), today, setting('ACE_SHIFT', '10'), state,
+                            setting('AGENT_DEFAULT', 'antigravity'), setting('ACE_DAILY_WATCH_AT'))
+    finally:  # keep the tries and done days counted before a failure
+        save_state(STATE_FILE, state, today)
     if not outcomes:
         return
     log_watch(', '.join(f'{o.day.isoformat()} {o.kind}' for o in outcomes))

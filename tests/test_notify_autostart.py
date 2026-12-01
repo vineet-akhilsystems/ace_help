@@ -1,6 +1,8 @@
+import os
 import plistlib
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 from backend import autostart, notify
@@ -110,7 +112,7 @@ def test_autostart_windows_registry(tmp_path):
     autostart.sync(True, platform='win32', home=tmp_path, registry=reg)
     name, kind, value = reg.sets[0]
     assert name == 'ACE Assistant' and kind == reg.REG_SZ
-    assert value.endswith('-m backend.launcher --background')
+    assert value == subprocess.list2cmdline([sys.executable, str(ROOT / 'ace_assistant.pyw'), '--background'])
     assert autostart.is_enabled(platform='win32', home=tmp_path, registry=reg)
     autostart.sync(False, platform='win32', home=tmp_path, registry=reg)
     assert reg.values == {}
@@ -122,7 +124,7 @@ def test_autostart_mac_plist(tmp_path):
     data = plistlib.loads(path.read_bytes())
     assert data['Label'] == 'com.akhilsystems.ace-assistant'
     assert data['RunAtLoad'] is True
-    assert data['ProgramArguments'] == [sys.executable, '-m', 'backend.launcher', '--background']
+    assert data['ProgramArguments'] == [sys.executable, str(ROOT / 'ace_assistant.pyw'), '--background']
     assert data['WorkingDirectory'] == str(ROOT)
     assert autostart.is_enabled(platform='darwin', home=tmp_path)
     autostart.sync(False, platform='darwin', home=tmp_path)
@@ -137,7 +139,8 @@ def test_autostart_linux_desktop(tmp_path, monkeypatch):
     lines = path.read_text(encoding='utf-8').splitlines()
     assert lines[0] == '[Desktop Entry]'
     assert 'Type=Application' in lines and 'Name=ACE Assistant' in lines
-    assert 'Exec="/opt/my python/bin/python" -m backend.launcher --background' in lines
+    script = autostart._desktop_arg(str(ROOT / 'ace_assistant.pyw'))
+    assert f'Exec="/opt/my python/bin/python" {script} --background' in lines
     assert f'Path={ROOT}' in lines
     assert 'X-GNOME-Autostart-enabled=true' in lines
     assert autostart.is_enabled(platform='linux', home=tmp_path)
@@ -155,3 +158,41 @@ def test_sync_is_idempotent(tmp_path):
     autostart.sync(True, platform='win32', home=tmp_path, registry=reg)
     autostart.sync(True, platform='win32', home=tmp_path, registry=reg)
     assert len(reg.values) == 1
+
+
+def test_command_runs_a_script_not_a_module():
+    for plat in ('win32', 'darwin', 'linux'):
+        command = autostart._command(plat)
+        assert '-m' not in command
+        script = Path(command[1])
+        assert script.is_file() and script.parent == ROOT
+        assert command[2:] == ['--background']
+
+
+def test_script_starts_from_any_folder(tmp_path):
+    """The Run key starts in System32: the script must find `backend` without the project as the current folder."""
+    done = subprocess.run([sys.executable, str(ROOT / 'ace_assistant.pyw')], cwd=tmp_path, capture_output=True,
+                          env={**os.environ, 'ACE_ASSISTANT_IMPORT_ONLY': '1'}, timeout=60)
+    assert done.returncode == 0, done.stderr.decode('utf-8', 'replace')
+
+
+def test_is_current_spots_a_stale_entry(tmp_path):
+    reg = FakeRegistry()
+    assert not autostart.is_current(platform='win32', home=tmp_path, registry=reg)
+    reg.values['ACE Assistant'] = 'C:\\old\\pythonw.exe -m backend.launcher --background'
+    assert not autostart.is_current(platform='win32', home=tmp_path, registry=reg)
+    autostart.sync(True, platform='win32', home=tmp_path, registry=reg)
+    assert autostart.is_current(platform='win32', home=tmp_path, registry=reg)
+    for plat in ('darwin', 'linux'):
+        assert not autostart.is_current(platform=plat, home=tmp_path)
+        autostart.sync(True, platform=plat, home=tmp_path)
+        assert autostart.is_current(platform=plat, home=tmp_path)
+    plist = tmp_path / 'Library' / 'LaunchAgents' / 'com.akhilsystems.ace-assistant.plist'
+    plist.write_bytes(plistlib.dumps({'Label': 'x', 'ProgramArguments': ['python', '-m', 'backend.launcher']}))
+    assert not autostart.is_current(platform='darwin', home=tmp_path)
+    plist.write_bytes(b'not a plist')
+    assert not autostart.is_current(platform='darwin', home=tmp_path)
+    desktop = tmp_path / '.config' / 'autostart' / 'ace-assistant.desktop'
+    desktop.write_text('[Desktop Entry]\nExec=python -m backend.launcher\n', encoding='utf-8')
+    assert autostart.is_enabled(platform='linux', home=tmp_path)
+    assert not autostart.is_current(platform='linux', home=tmp_path)
