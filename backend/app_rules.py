@@ -60,7 +60,7 @@ def day_start(day: date) -> int:
             recorded = _clock_setting(json.loads(DAY_START_FILE.read_text(encoding='utf-8')).get(day.isoformat(), ''))
         except (OSError, ValueError, AttributeError):
             recorded = None
-        if recorded is not None:
+        if recorded is not None and 420 <= recorded <= 720:
             return recorded
     return start_setting()
 
@@ -68,7 +68,7 @@ def day_start(day: date) -> int:
 def shift_window(day: date | None = None) -> tuple[int, int]:
     # (earliest, latest) first-row start in minutes: start..start+15, or 07:00-12:15 when the PC time is used.
     if start_from_pc():
-        return (420, 735)
+        return (420, 735)  # fixed 07:00-12:15 whatever the day, so `day` is unused
     start = start_setting()
     return (start, start + 15)
 
@@ -87,18 +87,18 @@ def with_lunch(rows: list[tuple[str, str]], lunch: int | None) -> list[tuple[int
     boundaries = [(abs(end - lunch), end, i) for i, (_, end) in enumerate(spans[:-1]) if 720 <= end <= 840]
     if boundaries:
         boundary = min(boundaries)[1]
-        gap_after = lambda start: boundary <= start
+        after = boundary  # rows starting at or after this minute move down by the gap
     else:
         split = next((i for i, (start, end) in enumerate(spans) if start < lunch < end), None)
         if split is None:
             return [(i, start, end) for i, (start, end) in enumerate(rows)]
-        gap_after = lambda start: start >= spans[split][1]
+        after = spans[split][1]
     out = []
     for i, (start, end) in enumerate(spans):
         if not boundaries and start < lunch < end:
             out += [(i, clock(start), clock(lunch)), (i, clock(lunch + LUNCH_GAP), clock(end + LUNCH_GAP))]
         else:
-            shift = LUNCH_GAP if gap_after(start) else 0
+            shift = LUNCH_GAP if start >= after else 0
             out.append((i, clock(start + shift), clock(end + shift)))
     return out
 

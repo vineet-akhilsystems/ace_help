@@ -1,7 +1,9 @@
 from datetime import date
 import pytest
 from pydantic import ValidationError
-from backend.app_rules import allocate, allocate_natural, workplace, working_dates, minutes
+from backend import app_rules
+from backend.app_rules import (allocate, allocate_natural, lunch_time, shift_window, start_setting, with_lunch,
+                               workplace, working_dates, minutes)
 from backend.app_models import DayPlan, Task, Ticket
 from backend.app_timesheet import parse_grid, prefix_matches
 from backend.app_session import PortalError
@@ -161,9 +163,6 @@ def test_task_name_must_be_an_ace_timesheet_task_name():
         Task(description='Interviewed.', start='09:45', end='19:00', client='')
 
 
-from backend import app_rules
-from backend.app_rules import lunch_time, shift_window, start_setting, with_lunch
-
 
 def plan_rows(*rows):
     tasks = [Task(description='Did work.', start=s, end=e) for s, e in rows]
@@ -192,12 +191,16 @@ def test_window_with_pc_start(monkeypatch):
     assert shift_window() == (585, 600)
 
 
-def test_day_start_uses_the_recorded_time(monkeypatch, tmp_path):
-    monkeypatch.setattr(app_rules, 'DAY_START_FILE', tmp_path / 'day_start.json')
+def test_day_start_uses_the_recorded_time(monkeypatch):
+    tmp_path = app_rules.DAY_START_FILE.parent
     monkeypatch.setenv('ACE_START_FROM_PC', '1')
     assert app_rules.day_start(date(2026, 9, 23)) == 585
     (tmp_path / 'day_start.json').write_text('{"2026-09-23": "08:05"}')
     assert app_rules.day_start(date(2026, 9, 23)) == 485
+    for bad in ('06:30', '12:30', 'junk'):
+        (tmp_path / 'day_start.json').write_text('{"2026-09-23": "%s"}' % bad)
+        assert app_rules.day_start(date(2026, 9, 23)) == 585
+    (tmp_path / 'day_start.json').write_text('{"2026-09-23": "08:05"}')
     monkeypatch.setenv('ACE_START_FROM_PC', '0')
     assert app_rules.day_start(date(2026, 9, 23)) == 585
 
@@ -239,6 +242,31 @@ def test_validate_day_gap_rules():
         plan_rows(('09:45', '12:00'), ('13:30', '19:30'))
     with pytest.raises(ValidationError, match='Total hours'):
         plan_rows(('09:45', '13:00'), ('14:00', '17:00'))
+
+
+def test_validate_day_gap_edges():
+    plan_rows(('09:45', '13:00'), ('13:30', '19:15'))            # 30-minute gap
+    with pytest.raises(ValidationError, match='gap'):
+        plan_rows(('09:45', '13:00'), ('13:29', '19:14'))        # 29 minutes
+    with pytest.raises(ValidationError, match='gap'):
+        plan_rows(('09:45', '14:01'), ('15:01', '19:00'))        # ends 15:01
+    with pytest.raises(ValidationError, match='gap'):
+        plan_rows(('09:45', '11:59'), ('12:44', '19:00'))        # starts 11:59
+    with pytest.raises(ValidationError, match='overlap'):
+        plan_rows(('09:45', '13:00'), ('12:45', '19:00'))
+
+
+def test_lunch_split_fixed_durations_do_not_warn(monkeypatch):
+    from backend.services import planner
+    monkeypatch.setenv('ACE_LUNCH', '13:00')
+    import hashlib
+    day = date(2026, 9, 23)
+    target = 540 + int.from_bytes(hashlib.sha256(day.isoformat().encode()).digest()[:2], 'big') % 30
+    items = [planner.PlannedItem(description='Fixed one.', durationMinutes=300),
+             planner.PlannedItem(description='Fixed two.', durationMinutes=target - 300)]
+    warnings = []
+    plan = planner.build_day_plan(day, items, warnings)
+    assert len(plan.tasks) == 3 and not warnings
 
 
 def test_build_day_plan_with_lunch(monkeypatch):
