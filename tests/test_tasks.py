@@ -488,3 +488,167 @@ def test_task_options_give_own_work_defaults(monkeypatch):
     with TestClient(app) as client:
         body = client.get('/task-options', headers=HEADERS).json()
     assert body['ownWork'] == {'client': 'Aster RV Hospital', 'module': 'EMR'}
+
+
+def test_target_date_replaces_the_date_ace_put_there(monkeypatch):
+    import asyncio
+    from playwright.async_api import async_playwright
+    T = app_tasks.T
+    # ACE opens the form with the current time in the box, and the cursor is wherever the browser puts it.
+    html = (f'<input id="{T}RadDateTimePicker1_dateInput" value="30/11/2026 12:49">'
+            + ''.join(f'<input id="{T}{suffix}">' for suffix in app_tasks.TEXTS.values())
+            + '<input type="checkbox" id="chlstEmployee_0"><label for="chlstEmployee_0">Vivek Singh</label>')
+
+    async def nothing(*a): pass
+    monkeypatch.setattr(app_tasks, 'set_widget', nothing)
+    monkeypatch.setattr(app_tasks, 'settle', nothing)
+
+    async def run():
+        async with async_playwright() as driver:
+            browser = await driver.chromium.launch(channel='chrome')
+            page = await browser.new_page()
+            await page.set_content(html)
+            await app_tasks.TaskCreator(session=None).fill_page(
+                page, draft(targetDate='2026-12-07T18:00', assignTo='Vivek Singh'))
+            value = await page.input_value(f'#{T}RadDateTimePicker1_dateInput')
+            await browser.close()
+            return value
+    assert asyncio.run(run()) == '07/12/2026 18:00'
+
+
+def stub_tabs(monkeypatch, tmp_path, dates):
+    """The real difference check on fake ACE tabs; `dates` are the Target Dates ACE keeps, one per fill."""
+    import asyncio
+    monkeypatch.setattr(app_tasks, 'RUNTIME', tmp_path)
+    pages, dates = [], list(dates)
+
+    class Session:
+        lock = asyncio.Lock()
+        async def is_login(self, page): return False
+
+    class Page:
+        def __init__(self):
+            self.values, self.closed = {}, False
+            self.form = {'id': '0', 'label': 'Save & Leave Open'}
+        def is_closed(self): return self.closed
+        async def close(self): self.closed = True
+        async def screenshot(self, path, full_page): pass
+        async def bring_to_front(self): pass
+        async def evaluate(self, script, arg=None): return self.form
+
+    creator = app_tasks.TaskCreator(Session())
+
+    async def open_form():
+        pages.append(Page())
+        return pages[-1]
+
+    async def fill_page(page, d):
+        page.values = {**app_tasks.expected_values(d), 'assigned': [creator.assignee_for(d)], 'targetDate': dates.pop(0)}
+
+    async def read_values(page): return page.values
+
+    async def save_page(page, before_click=None):
+        before_click()
+        return 'ASPL-175001', 'Saved'
+    for name, fake in (('open_form', open_form), ('fill_page', fill_page), ('read_values', read_values),
+                       ('save_page', save_page)):
+        monkeypatch.setattr(creator, name, fake)
+    return creator, pages
+
+
+GOOD, BAD = '2026-10-01T18:00', '2026-10-01T18:30'
+
+
+def test_a_tab_the_app_could_not_fill_is_filled_again_on_retry(monkeypatch, tmp_path):
+    creator, pages = stub_tabs(monkeypatch, tmp_path, [BAD, GOOD])
+    [first] = create(creator, [draft()])
+    assert first['status'] == 'interrupted' and 'targetDate' in first['message']
+    [retry] = create(creator, [draft()])
+    assert (retry['status'], retry['ticket']) == ('saved', 'ASPL-175001')
+    assert [p.closed for p in pages] == [True, False]  # the failed tab does not pile up
+
+
+def test_a_tab_that_keeps_failing_is_filled_once_per_run(monkeypatch, tmp_path):
+    creator, pages = stub_tabs(monkeypatch, tmp_path, [BAD] * 3)
+    for _ in range(3):
+        [result] = create(creator, [draft()])
+        assert result['status'] == 'interrupted'
+    assert [p.closed for p in pages] == [True, True, False]
+
+
+def test_a_failed_tab_the_user_corrected_is_saved_as_it_is(monkeypatch, tmp_path):
+    creator, pages = stub_tabs(monkeypatch, tmp_path, [BAD])
+    create(creator, [draft()])
+    pages[0].values['targetDate'] = GOOD
+    [retry] = create(creator, [draft()])
+    assert retry['status'] == 'saved' and len(pages) == 1
+
+
+@pytest.mark.parametrize('by_hand', ['saved', 'ticket loaded', 'left the page'])
+def test_a_failed_tab_finished_by_hand_is_not_filled_again(monkeypatch, tmp_path, by_hand):
+    creator, pages = stub_tabs(monkeypatch, tmp_path, [BAD, GOOD])
+    create(creator, [draft()])
+    if by_hand == 'saved':  # ACE clears the form after "Save & Leave Open"
+        pages[0].values = {}
+    elif by_hand == 'ticket loaded':
+        pages[0].form = {'id': '18342', 'label': 'Update'}
+    else:
+        pages[0].form = {'id': None, 'label': None}
+    for _ in range(2):
+        [retry] = create(creator, [draft()])
+        assert retry['status'] == 'interrupted'
+    assert len(pages) == 1 and not pages[0].closed  # filling it again could create a second ticket
+
+
+def test_a_filled_tab_the_user_changed_is_not_overwritten(monkeypatch, tmp_path):
+    import asyncio
+    creator, pages = stub_tabs(monkeypatch, tmp_path, [GOOD, GOOD])
+    asyncio.run(creator.fill([draft()]))
+    pages[0].values['priority'] = 'Medium'
+    for _ in range(2):
+        [result] = create(creator, [draft()])
+        assert result['status'] == 'interrupted' and 'priority' in result['message']
+    assert len(pages) == 1 and not pages[0].closed
+
+
+# ACE's Sent list drops middle names: "Naveen Shekhar Mishra" in Assign To is listed as "Naveen Mishra".
+@pytest.mark.parametrize('listed, full, same', [
+    ('Naveen Mishra', 'Naveen Shekhar Mishra', True),
+    ('Karan Verma', 'Karan Raj Singh Verma', True),
+    ('naveen  mishra', 'Naveen Shekhar Mishra', True),
+    ('Naveen Shekhar Mishra', 'Naveen Shekhar Mishra', True),
+    ('Vivek Singh', 'Vivek Singh', True),
+    ('Vivek Singh', 'Vineet Singh', False),
+    ('Mohd Khan', 'Mohammad Asad Khan', False),  # Mohd Tariq Khan is someone else
+    ('Naveen', 'Naveen Shekhar Mishra', False),
+    ('Ravi Singh', 'Ravi Pratap Singh', False),  # a Ravi Singh works here too, so the short name is not enough
+    ('', 'Naveen Shekhar Mishra', False),
+])
+def test_sent_list_name_belongs_to_the_employee(listed, full, same):
+    employees = ['Naveen Shekhar Mishra', 'Karan Raj Singh Verma', 'Vivek Singh', 'Vineet Singh', 'Mohammad Asad Khan',
+                 'Mohd Tariq Khan', 'Ravi Pratap Singh', 'Ravi Singh']
+    assert app_tasks.listed_as(listed, full, employees) is same
+
+
+@pytest.mark.parametrize('listed, status', [('Naveen Mishra', 'duplicate'), ('Vivek Singh', 'saved')])
+def test_ticket_sent_under_the_short_name_is_not_created_again(monkeypatch, tmp_path, listed, status):
+    from backend.app_assign import SentTicket
+    monkeypatch.setattr(app_tasks, 'load_form', lambda: {'employees': ['Naveen Shekhar Mishra', 'Vivek Singh']})
+    creator, _ = stub_tabs(monkeypatch, tmp_path, [GOOD])
+    d = draft(assignTo='Naveen Shekhar Mishra')
+    sent = [SentTicket(ticket='ASPL-173449', description=d.description, assignedTo=listed)]
+    [result] = create(creator, [d], known=sent, match_assignee=True)
+    assert result['status'] == status
+
+
+def test_assignee_check_ignores_case_and_spacing(monkeypatch, tmp_path):
+    # Settings saved the name as "vineet kukreti"; the fill ticks ACE's "Vineet Kukreti" (case-insensitive), so the
+    # check must not report assignTo as not kept.
+    monkeypatch.setattr(app_tasks, 'RUNTIME', tmp_path)
+    monkeypatch.setattr(app_tasks, 'setting', lambda name, default=None, **kw: 'vineet  kukreti')
+    creator, d = app_tasks.TaskCreator(session=None), draft()
+    actual = {**app_tasks.expected_values(d), 'targetDisplay': None}
+    assert creator.differences({**actual, 'assigned': ['Vineet Kukreti']}, d) == []
+    assert creator.differences({**actual, 'assigned': ['Vineet Kukreti', 'Gaurav Bagouli']}, d) == ['assignTo']
+    assert creator.differences({**actual, 'assigned': ['Gaurav Bagouli']}, d) == ['assignTo']
+    assert creator.differences({**actual, 'assigned': []}, d) == ['assignTo']

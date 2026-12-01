@@ -385,6 +385,27 @@ def same_person(a, b):
     return description_key(a or '') == description_key(b or '')
 
 
+def listed_as(listed, full, employees=()):
+    """Is `listed`, a name in ACE's Sent list, the employee `full`? The Sent list drops middle names ("Naveen Mishra"
+    is Naveen Shekhar Mishra). A short name that fits two employees (Ravi Singh, Ravi Pratap Singh) is nobody's."""
+    def short(name):
+        words = description_key(name).split()
+        return (words[0], words[-1]) if len(words) > 1 else None
+    if same_person(listed, full):
+        return True
+    words = description_key(listed or '').split()
+    if len(words) != 2 or tuple(words) != short(full or ''):
+        return False
+    return len({description_key(e) for e in (*employees, full) if short(e) == tuple(words)}) == 1
+
+
+def employee_names():
+    try:
+        return load_form().get('employees', [])
+    except (PortalError, OSError, ValueError):
+        return []
+
+
 def match_new_tickets(descriptions, tickets, known):
     """Finds the ticket the user saved for each drafted description; None when not (yet) found."""
     fresh = [t for t in tickets if t.ticket not in set(known)]
@@ -444,6 +465,7 @@ class TaskCreator:
     def __init__(self, session):
         self.session = session
         self.tabs = {}  # draft fingerprint -> open ACE page
+        self.unkept = set()  # fingerprints whose open tab ACE did not keep as the app filled it
         # draft fingerprint -> result of its one Save, so a retry never creates a duplicate. Kept on disk so a
         # backend restart does not forget it.
         self.saved_file = RUNTIME / 'tasks_saved.json'
@@ -540,7 +562,10 @@ class TaskCreator:
         wrong = [f for f, v in expected_values(draft).items() if normalize(actual.get(f) or '') != normalize(v)]
         if actual.get('targetDisplay') not in (None, display_date(draft.targetDate)):
             wrong.append('targetDate (visible)')
-        if actual.get('assigned') != [self.assignee_for(draft)]:
+        # fill_page ticks the name ignoring case and spacing ("vineet kukreti" in Settings ticks "Vineet Kukreti"),
+        # so the check must compare the same way.
+        assigned = actual.get('assigned') or []
+        if len(assigned) != 1 or not same_person(assigned[0], self.assignee_for(draft)):
             wrong.append('assignTo')
         return wrong
 
@@ -558,7 +583,7 @@ class TaskCreator:
         # text, and ACE re-parses that stale text on the next blur.
         box = page.locator('#' + T + 'RadDateTimePicker1_dateInput')
         await box.focus()
-        await box.press('Control+a')
+        await box.press('ControlOrMeta+a')  # on a Mac Control+a only moves the cursor to the start
         await box.type(display_date(draft.targetDate))
         await box.press('Tab')
         await settle(page)
@@ -574,6 +599,26 @@ class TaskCreator:
         await page.locator('#' + ids[0]).check()
         await settle(page)
 
+    async def is_new_form(self, page):
+        state = await page.evaluate('''(p) => ({id: document.querySelector('[id$="hdnTaskId"]')?.value ?? null,
+            label: document.getElementById(p + 'Save')?.value ?? null})''', T)
+        return state['id'] in ('0', '') and state['label'] == 'Save & Leave Open'
+
+    async def can_refill(self, page, draft, actual):
+        """Only a tab the app failed to fill, still holding the unsaved draft. ACE clears the form after a save, so
+        a tab without the description may have been saved by hand: filling it again could create a second ticket."""
+        return (self.draft_key(draft) in self.unkept
+                and normalize(actual.get('description') or '') == normalize(draft.description)
+                and await self.is_new_form(page))
+
+    async def fill_new_tab(self, index, draft):
+        fingerprint = self.draft_key(draft)
+        page = await self.open_form()
+        self.tabs[fingerprint] = page
+        print(f'[ACE Assistant] [TASK] Filling task {index}: {draft.keyword}', flush=True)
+        await self.fill_page(page, draft)
+        return page
+
     async def save_page(self, page, before_click=None):
         """Clicks Save & Leave Open once and reads ACE's answer; returns (ticket or None, message). before_click()
         runs just before the click, once the form is known to be a blank New Task form."""
@@ -583,9 +628,7 @@ class TaskCreator:
             dialogs.append(dialog.message)
             await dialog.accept()
         # The same Save button updates an existing ticket when one is loaded ("Update"); only ever create new ones.
-        state = await page.evaluate('''(p) => ({id: document.querySelector('[id$="hdnTaskId"]')?.value ?? null,
-            label: document.getElementById(p + 'Save')?.value ?? null})''', T)
-        if state['id'] not in ('0', '') or state['label'] != 'Save & Leave Open':
+        if not await self.is_new_form(page):
             raise PortalError('This ACE tab is not a blank New Task form, so nothing was saved. Fill again.')
         if before_click:
             before_click()
@@ -606,11 +649,13 @@ class TaskCreator:
         match_assignee (Ticket assignment): it must also be for the same person."""
         wanted, person = description_key(draft.description), self.assignee_for(draft)
         self.reload_saved()
+        employees = employee_names() if match_assignee else []
         # Unconfirmed saves count too: ACE may have created them.
         found = [r.get('ticket') for r in self.saved.values() if r.get('descriptionKey') == wanted
                  and (not match_assignee or same_person(r.get('assignee'), person))]
         found += [t.ticket for t in known if same_description(t.description, wanted)
-                  and (not match_assignee or not getattr(t, 'assignedTo', '') or same_person(t.assignedTo, person))]
+                  and (not match_assignee or not getattr(t, 'assignedTo', '')
+                       or listed_as(t.assignedTo, person, employees))]
         return [next((t for t in found if t), None)] if found else None
 
     async def fill_one(self, index, draft, save=False, known=(), match_assignee=False):
@@ -633,15 +678,24 @@ class TaskCreator:
             page = self.tabs.get(fingerprint)
             reused = page is not None and not page.is_closed()
             if not reused:
-                page = await self.open_form()
-                self.tabs[fingerprint] = page
-                print(f'[ACE Assistant] [TASK] Filling task {index}: {draft.keyword}', flush=True)
-                await self.fill_page(page, draft)
+                self.unkept.discard(fingerprint)
+                page = await self.fill_new_tab(index, draft)
             if await self.session.is_login(page):
                 raise PortalError('The ACE session expired in this tab. Nothing was saved; fill again.')
-            wrong = self.differences(await self.read_values(page), draft)
+            actual = await self.read_values(page)
+            wrong = self.differences(actual, draft)
+            if wrong and reused and await self.can_refill(page, draft, actual):
+                await page.close()
+                reused = False
+                page = await self.fill_new_tab(index, draft)
+                wrong = self.differences(await self.read_values(page), draft)
+            if wrong and reused:
+                raise PortalError('The open ACE tab differs from this ticket: ' + ', '.join(wrong) + '. If it was saved '
+                                  'by hand, leave it; otherwise correct it there, or close the tab and fill again.')
             if wrong:
+                self.unkept.add(fingerprint)
                 raise PortalError('ACE did not keep: ' + ', '.join(wrong) + '. Fix it in the open tab or fill again.')
+            self.unkept.discard(fingerprint)
             shot = f'task-{fingerprint[:12]}.png'
             await page.screenshot(path=str(RUNTIME / shot), full_page=True)
             await page.bring_to_front()

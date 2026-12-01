@@ -10,6 +10,7 @@ from backend.config import setting
 FRAME = 'WacFrame_Excel_0'
 NAME_BOX = '#FormulaBar-NameBox-input'
 FORMULA = '#formulaBarTextDivId'
+GRID = '#gridKeyboardContentEditable_textElement'  # what has the keyboard while a cell is selected
 
 
 def same(a, b):
@@ -90,6 +91,25 @@ class ExcelOnline:
                     return
         raise RuntimeError(f'Excel Online did not go to {cell}.')
 
+    async def _in_name_box(self, frame):
+        return await frame.locator(NAME_BOX).evaluate('el => el === document.activeElement')
+
+    async def _focus_grid(self, page, frame):
+        """True when typing goes to the selected cell. Excel Online often leaves the keyboard in the Name Box after
+        going to a cell (nearly always on a Mac); the text would then be typed there."""
+        if await self._in_name_box(frame) and await frame.locator(GRID).count() == 1:
+            await frame.locator(GRID).focus()
+            await page.wait_for_timeout(400)
+        return not await self._in_name_box(frame)
+
+    async def _typed(self, page, frame, value):
+        """True when the cell being edited holds exactly this text (the formula bar shows it, sometimes a bit late)."""
+        for _ in range(8):
+            if same(await frame.locator(FORMULA).first.inner_text(), value):
+                return True
+            await page.wait_for_timeout(250)
+        return False
+
     async def _read(self, page, frame, ref):
         await self._go(page, frame, ref)
         return (await frame.locator(FORMULA).first.inner_text()).strip()
@@ -126,7 +146,15 @@ class ExcelOnline:
                 return {'cell': w['cell'], 'status': 'occupied', 'detail': f'{w["cell"]} already holds "{current[:40]}".'}
             if (await frame.locator(NAME_BOX).input_value()).strip().upper() != w['cell'].upper():
                 return {'cell': w['cell'], 'status': 'failed', 'detail': f'Excel Online moved away from {w["cell"]}.'}
+            if not await self._focus_grid(page, frame):
+                return {'cell': w['cell'], 'status': 'failed', 'detail': 'Excel Online was not ready for typing.'}
+            if (await frame.locator(NAME_BOX).input_value()).strip().upper() != w['cell'].upper():
+                return {'cell': w['cell'], 'status': 'failed', 'detail': f'Excel Online moved away from {w["cell"]}.'}
             await page.keyboard.type(w['value'])
+            if not await self._typed(page, frame, w['value']):
+                await page.keyboard.press('Escape')
+                return {'cell': w['cell'], 'status': 'failed',
+                        'detail': f'{w["cell"]} did not show the number while typing, so it was cancelled.'}
             await page.keyboard.press('Enter')
             await page.wait_for_timeout(700)
             after = await self._read_until(page, frame, ref(w['cell']), lambda v: same(v, w['value']))
