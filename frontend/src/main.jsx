@@ -77,21 +77,25 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
   // "Fill this day" on the dashboard: open that date in single-day mode, unless a fill is already under way.
   useEffect(() => {
     if (!jump) return;
-    if (fillAttempted || busy || recording) {
-      setError(`Finish or reload the current fill before switching to ${jump.date}.`);
+    if (!jump.review) {
+      if (fillAttempted || busy || recording) {
+        setError(`Finish or reload the current fill before switching to ${jump.date}.`);
+        return;
+      }
+      setRange(false); setDate(jump.date); setError('');
       return;
     }
-    setRange(false); setDate(jump.date); setError('');
-    if (!jump.review) return;
-    // Opened by the daily watcher: show the stored draft for that day, or offer it when it would overwrite work.
+    // Opened by the daily watcher: switch to that day and show its stored draft, unless switching would wipe edits
+    // or stop running work; then keep the current view and offer the draft (Load switches the date itself).
+    const action = reviewAction({edited, busy: !!(busy || isStreamingPlan || fillAttempted || recording)});
+    if (action === 'load') {setRange(false); setDate(jump.date); setError('');}
     let active = true;
     (async () => {
       try {
         const [draft, list] = await Promise.all([api(`/agent/drafts/${jump.date}`), api('/agent/drafts').catch(() => [])]);
         if (!active) return;
         const createdAt = (Array.isArray(list) ? list : []).find(d => d.date === draft.date)?.createdAt ?? null;
-        const busyNow = !!(busy || isStreamingPlan || fillAttempted || recording);
-        if (reviewAction({edited: !!edited[jump.date], busy: busyNow}) === 'load') {
+        if (action === 'load') {
           setPlans(current => mergeIncomingDraft(current, draft, false).plans);
           markSeen(draft.date, createdAt);
         } else {
@@ -665,8 +669,9 @@ function Root() {
       try {history.replaceState(null, '', location.pathname);} catch { /* ignore */ }
     }
     let active = true;
+    // Polled while the tab is hidden too: a page in a background tab is still open, so the watcher must not
+    // open a second one.
     const check = async () => {
-      if (document.hidden) return;
       try {
         const h = await api('/health?page=1');
         if (!active || !h.pendingReview) return;

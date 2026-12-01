@@ -53,9 +53,15 @@ describe('reviewFromSearch', () => {
 });
 
 describe('reviewAction', () => {
-  test('loads when nothing is in the way', () => expect(reviewAction({edited:false, busy:false})).toBe('load'));
-  test('offers when the day has edits or work is running', () => {
-    expect(reviewAction({edited:true, busy:false})).toBe('offer');
-    expect(reviewAction({edited:false, busy:true})).toBe('offer');
+  test('loads when nothing is in the way', () => {
+    expect(reviewAction({edited:{}, busy:false})).toBe('load');
+    expect(reviewAction({edited:{'2026-12-01':false}, busy:false})).toBe('load');
+  });
+  test('offers when any day in view has edits, not only the review day', () => {
+    expect(reviewAction({edited:{'2026-12-01':true}, busy:false})).toBe('offer');
+    expect(reviewAction({edited:{'2026-11-30':true, '2026-12-01':false}, busy:false})).toBe('offer');
+  });
+  test('offers while a fill or draft is running', () => {
+    expect(reviewAction({edited:{}, busy:true})).toBe('offer');
   });
 });

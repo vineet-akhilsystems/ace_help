@@ -37,7 +37,8 @@ export function reviewFromSearch(search) {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 }
 
-// Load the stored draft straight away, unless that would overwrite edits or interrupt a running fill/draft.
+// Load the stored draft straight away (switching to its date), unless that would wipe edits on any day in view or
+// interrupt a running fill/draft: then only offer it. `edited` is the {date: true} map of days changed by hand.
 export function reviewAction({edited, busy}) {
-  return edited || busy ? 'offer' : 'load';
+  return busy || Object.values(edited || {}).some(Boolean) ? 'offer' : 'load';
 }
