@@ -32,7 +32,7 @@ from backend.assign_rules import (SETTINGS_FILE as ASSIGN_SETTINGS_FILE, AssignS
 from backend.services.excel_online import ExcelOnline
 from backend import app_settings
 from backend.config import NO_WINDOW, ROOT, RUNTIME, save_setting, setting, timesheet_autosave
-from backend.app_rules import clock as clock_text, is_working_day, shift_window, today_ist, working_dates
+from backend.app_rules import clock as clock_text, day_start, is_working_day, lunch_time, shift_window, today_ist, working_dates
 from backend.app_models import DayPlan, ReviewDay, ts_client, ts_module
 from backend.services.ticket_ideas import find_ticket_ideas
 from backend.services.providers import ProviderError, transcribe
@@ -177,10 +177,12 @@ async def health(page: int = 0):
     global last_page_poll
     if page:
         last_page_poll = clock()
-    lo, hi = shift_window()
+    today = today_ist()
+    lo, hi = shift_window(today)
+    lunch = lunch_time()
     page_open = last_page_poll is not None and clock() - last_page_poll < PAGE_OPEN_SECONDS
     return {'pageOpen': page_open, 'pendingReview': pending_review, 'status': 'ok', 'today': today_ist().isoformat(), 'saveEnabled': timesheet_autosave(),
-            'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}, 'busy': app_busy(), 'ace': getattr(session, 'activity', None), 'version': app_version(), 'shift': {'start': clock_text(lo), 'earliest': clock_text(lo), 'latest': clock_text(hi)}}
+            'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}, 'busy': app_busy(), 'ace': getattr(session, 'activity', None), 'version': app_version(), 'shift': {'start': clock_text(day_start(today)), 'earliest': clock_text(lo), 'latest': clock_text(hi), 'lunch': None if lunch is None else clock_text(lunch)}}
 
 
 @app.post('/review')

@@ -35,8 +35,8 @@ All commands from the repo root in PowerShell unless noted. Python is always the
   (except the page's background polls, `BACKGROUND_POLLS`); anything long-running must show up there or a restart
   can cut it off. A version the restart could not apply is kept in `runtime/self_update.json` and not retried.
   Daily watcher (`backend/daily_watch.py`, started by the launcher as `watch_daily`, a tick every 5 min, first one
-  60 s after start): drafts today once the shift has ended (18:00, or 19:00 for `ACE_SHIFT=10`; `ACE_DAILY_WATCH_AT=HH:MM`
-  overrides it for tests) and catches up the last 3 working days from 08:15 / 09:15. It notifies (`backend/notify.py`),
+  60 s after start): drafts today once the shift has ended (day start + 9:15; `ACE_DAILY_WATCH_AT=HH:MM`
+  overrides it for tests) and catches up the last 3 working days from day start − 0:30 (day start: `app_rules.day_start`, the recorded PC time in `runtime/day_start.json` or the start setting). It notifies (`backend/notify.py`),
   then opens `/?review=DATE` in the browser, or sets `pendingReview` (`POST /review`) when an app page is open
   (`/health` `pageOpen`, kept alive by the page's `/health?page=1` poll). State: `runtime/daily_watch.json` (max 4 tries per
   item per day; ACE busy with another job counts none, and when ACE cannot be read the tick stops after one sign-in
@@ -86,7 +86,8 @@ reads them with `streamEvents` in `frontend/src/api.js`).
   `services/excel_online.py` (downloads the OneDrive workbook and types numbers via the Name Box in a hidden Chrome).
   Settings, ledger and timer state live in `runtime/assign_*.json`.
 - `app_settings.py` — the Settings tab (`GET/POST /settings`, `/settings/pick-folder`): ACE login, `ACE_ASSIGNEE`,
-  `AGENT_CONTEXT_SOURCES` (`none` when all are off), `AGENT_SCAN_ROOT`, `AGENT_DEFAULT`, Sarvam key, written to `.env`
+  `AGENT_CONTEXT_SOURCES` (`none` when all are off), `AGENT_SCAN_ROOT`, `AGENT_DEFAULT`, Sarvam key, the start time (`ACE_START`), start from the PC switch-on time (`ACE_START_FROM_PC`) and the lunch
+  break (`ACE_LUNCH`, `off` or 12:00–14:00 in 15-minute steps), written to `.env`
   with `save_setting` (values quoted so passwords survive; `.env` is read with `interpolate=False`). Secrets are
   write-only. Also `ACE_HIDDEN_TABS` (ideas/tasks/assign a person does not use) and `ACE_REMINDER` (the daily
   watcher and start at sign-in; default on). Until a login and name are saved the frontend shows the three-step
@@ -151,9 +152,14 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   side (`client_remark`), Employee Remarks a short first-person note from our side (agent-written, else
   `employee_remark`), assignee `ACE_ASSIGNEE` (default `Vineet Kukreti`)
   ticked in Assign To. Before proposing a ticket for own work, check the user's assigned tickets.
-- Timesheet day rules (`app_rules.py`, mirrored in `plan.js`): working days Mon–Sat; workplace `Home` on Friday,
-  `Office` otherwise; first task starts 09:45–10:00 (`ACE_SHIFT=10`, default) or 08:45–09:00 (`ACE_SHIFT=9`, the 9 am – 6 pm shift; `app_rules.shift_window`, Settings "Your shift"); contiguous rows; total ≥ 9:00 and < 9:30; a tagged row's
+- Timesheet day rules (`app_rules.py`, mirrored in `plan.js`; start time and lunch asked for by the user on 2026-12-01):
+  working days Mon–Sat; workplace `Home` on Friday, `Office` otherwise; the first row starts at the user's start time
+  (`ACE_START`, 07:00–12:00; unset it comes from `ACE_SHIFT`: 08:45 or 09:45) within 15 minutes after it, or, with
+  `ACE_START_FROM_PC`, at the PC switch-on time recorded for that day (`runtime/day_start.json`); rows run in order
+  with no overlap and at most one lunch gap (`ACE_LUNCH`, a 30–60 minute gap starting at or after 12:00 and ending by
+  15:00; **off by default**); the work total (sum of the rows, gap excluded) is ≥ 9:00 and < 9:30; a tagged row's
   description starts with `[ASPL-NNNNNN] `; descriptions ≤ 500 chars with no file names, paths or commit hashes.
+  Risk: ACE has not yet been filled with a day that has a gap; watch the first such fill (`debugging-ace-fills`).
 - Everything written into ACE (timesheet rows, ticket descriptions, remarks) is the user's record of work, written
   **gently and modestly** — a plain "I fixed …, then I checked …": specific about what and where, but no praise,
   no claims about importance, no sales words (successfully, seamless, robust, proactively, took ownership). The user
