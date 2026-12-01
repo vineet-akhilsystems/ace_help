@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {total, validation, tagTask, adjustLongDay, ticketlessRows, applyTicketLinks, ticketOptions} from './plan';
 import {api, streamEvents} from './api';
-import {agentPayload, mergeIncomingDraft, newDrafts, readStored, writeStored} from './agent';
+import {agentPayload, mergeIncomingDraft, newDrafts, readStored, writeStored, reviewFromSearch, reviewAction} from './agent';
 import {TaskApp} from './tasks';
 import {Dashboard} from './dashboard';
 import {TicketIdeas} from './ticket-ideas';
@@ -82,6 +82,24 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
       return;
     }
     setRange(false); setDate(jump.date); setError('');
+    if (!jump.review) return;
+    // Opened by the daily watcher: show the stored draft for that day, or offer it when it would overwrite work.
+    let active = true;
+    (async () => {
+      try {
+        const [draft, list] = await Promise.all([api(`/agent/drafts/${jump.date}`), api('/agent/drafts').catch(() => [])]);
+        if (!active) return;
+        const createdAt = (Array.isArray(list) ? list : []).find(d => d.date === draft.date)?.createdAt ?? null;
+        const busyNow = !!(busy || isStreamingPlan || fillAttempted || recording);
+        if (reviewAction({edited: !!edited[jump.date], busy: busyNow}) === 'load') {
+          setPlans(current => mergeIncomingDraft(current, draft, false).plans);
+          markSeen(draft.date, createdAt);
+        } else {
+          setDraftNotice({draft, createdAt, text:`A new draft from your agent for ${draft.date} is ready. Load it?`});
+        }
+      } catch (_) { /* No stored draft for that day (404): nothing to show. */ }
+    })();
+    return () => {active = false;};
   }, [jump]);
   useEffect(() => {setConfirmed(false);}, [plans]);
   // A plan belongs to the date/range it was built for. If the date changes,
@@ -636,6 +654,30 @@ function Root() {
       setVersion(h.version || null);
     }).catch(() => {});
   }, []);
+  // The daily watcher opens the page at /?review=DAY, or (page already open) /health reports pendingReview.
+  const configured = !!setup?.configured;
+  const reviewDay = day => {setJump({date: day, at: Date.now(), review: true}); setMode('timesheet');};
+  useEffect(() => {
+    if (!configured) return;
+    const day = reviewFromSearch(location.search);
+    if (day) {
+      reviewDay(day);
+      try {history.replaceState(null, '', location.pathname);} catch { /* ignore */ }
+    }
+    let active = true;
+    const check = async () => {
+      if (document.hidden) return;
+      try {
+        const h = await api('/health?page=1');
+        if (!active || !h.pendingReview) return;
+        reviewDay(h.pendingReview);
+        await api('/review/seen', {day: h.pendingReview});
+      } catch (_) { /* Older servers have no pendingReview; try again later. */ }
+    };
+    check();
+    const timer = setInterval(check, 15000);
+    return () => {active = false; clearInterval(timer);};
+  }, [configured]);
   if (!setup) return <div className="boot" aria-label="Loading ACE Assistant"><span className="logo">a.</span></div>;
   if (!setup.configured) return <Welcome version={versionLine(version)} onDone={s => {setSetup(s); setMode('dashboard'); setSettingsAt(Date.now());}}/>;
   // All screens stay mounted so switching never discards a plan or an open fill.

@@ -168,7 +168,7 @@ export function Settings({modeSwitch, onSaved}) {
         </label>
         <label className="check settings-source">
           <input type="checkbox" checked={form.reminder !== false} onChange={e => set({reminder: e.target.checked})}/>
-          <span><b>Remind me when a day isn't filled</b><br/><small>Once a day, an hour into your shift, a message by the clock says if your last working day is missing in ACE. Only when ACE Assistant was started from its shortcut.</small></span>
+          <span><b>Draft my day at the end of my shift and catch up on missed days</b><br/><small>ACE Assistant starts when you sign in. After your shift it drafts the day with your AI helper and opens it for you to review. Nothing is saved in ACE until you press Fill.</small></span>
         </label>
       </section>
 

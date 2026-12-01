@@ -30,3 +30,14 @@ export function readStored(key, fallback) {
 export function writeStored(key, value) {
   try {localStorage.setItem(key, JSON.stringify(value));} catch (_) { /* ignore */ }
 }
+
+// The watcher opens the page at /?review=YYYY-MM-DD; only a real date counts.
+export function reviewFromSearch(search) {
+  const value = new URLSearchParams(search || '').get('review');
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+}
+
+// Load the stored draft straight away, unless that would overwrite edits or interrupt a running fill/draft.
+export function reviewAction({edited, busy}) {
+  return edited || busy ? 'offer' : 'load';
+}

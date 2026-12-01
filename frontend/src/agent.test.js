@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'vitest';
-import {agentPayload, mergeIncomingDraft, newDrafts} from './agent';
+import {agentPayload, mergeIncomingDraft, newDrafts, reviewFromSearch, reviewAction} from './agent';
 
 const base = {date:'2026-10-26', toDate:'2026-10-28', notes:'met Yash', perDay:{'2026-10-27':'demo'}, agent:'claude'};
 
@@ -42,4 +42,20 @@ describe('mergeIncomingDraft', () => {
 
 test('single-day run keeps typed notes even if per-day mode was left on', () => {
   expect(agentPayload({...base, range:false, perDayMode:true}).notes).toBe('met Yash');
+});
+
+describe('reviewFromSearch', () => {
+  test('reads a date', () => expect(reviewFromSearch('?review=2026-12-01')).toBe('2026-12-01'));
+  test('ignores anything else', () => {
+    expect(reviewFromSearch('?review=x')).toBeNull();
+    expect(reviewFromSearch('')).toBeNull();
+  });
+});
+
+describe('reviewAction', () => {
+  test('loads when nothing is in the way', () => expect(reviewAction({edited:false, busy:false})).toBe('load'));
+  test('offers when the day has edits or work is running', () => {
+    expect(reviewAction({edited:true, busy:false})).toBe('offer');
+    expect(reviewAction({edited:false, busy:true})).toBe('offer');
+  });
 });
