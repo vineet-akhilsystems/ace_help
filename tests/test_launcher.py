@@ -494,3 +494,13 @@ def test_watch_tick_survives_a_failed_start_record(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, 'run_once', run_once)
     launcher.watch_tick('http://x', {}, lambda: None, FakeClient(False), lambda u: None, lambda *a: None)
     assert seen['start'] == '09:45' and any('disk full' in line for line in logged)
+
+
+def test_watch_tick_records_the_day_start_even_when_the_draft_is_off(monkeypatch):
+    calls = []
+    monkeypatch.setattr(launcher, 'record_day_start', lambda now: calls.append(now))
+    monkeypatch.setattr(launcher, 'daily_wanted', lambda: False)
+    monkeypatch.setattr(launcher.autostart, 'is_enabled', lambda: False)
+    monkeypatch.setattr(launcher, 'run_once', lambda *a: calls.append('run_once'))
+    launcher.watch_tick('http://x', {}, lambda: 'moment', FakeClient(False), lambda u: None, lambda *a: None)
+    assert calls == ['moment']

@@ -308,3 +308,17 @@ def test_record_day_start_drops_old_days():
     app_rules.DAY_START_FILE.write_text(json.dumps({'2026-10-01': '09:00', '2026-11-05': '09:10'}))
     app_rules.record_day_start(datetime(2026, 12, 1, 9, 0))
     assert json.loads(app_rules.DAY_START_FILE.read_text()) == {'2026-11-05': '09:10', '2026-12-01': '09:00'}
+
+
+def test_record_day_start_replaces_a_file_that_is_not_a_dict():
+    from datetime import datetime
+    import json
+    app_rules.DAY_START_FILE.write_text('[]')
+    app_rules.record_day_start(datetime(2026, 12, 1, 9, 0))
+    assert json.loads(app_rules.DAY_START_FILE.read_text()) == {'2026-12-01': '09:00'}
+
+
+def test_record_day_start_lets_a_write_error_through(tmp_path):
+    from datetime import datetime
+    with pytest.raises(OSError):
+        app_rules.record_day_start(datetime(2026, 12, 1, 9, 0), tmp_path / 'missing' / 'day_start.json')

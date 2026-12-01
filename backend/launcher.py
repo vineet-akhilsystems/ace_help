@@ -226,6 +226,10 @@ def log_watch(text: str) -> None:
 
 
 def watch_tick(url: str, icon_holder: dict, now, client, open_url, send) -> None:
+    try:
+        record_day_start(now())
+    except Exception as exc:  # a missing start time only means the usual start is used
+        log_watch(f'could not record the day start: {exc!r}')
     wanted = daily_wanted()
     try:
         # An entry from another folder or an older version is rewritten, not just left because it exists.
@@ -236,10 +240,6 @@ def watch_tick(url: str, icon_holder: dict, now, client, open_url, send) -> None
     if not wanted:
         return
     today = today_ist()
-    try:
-        record_day_start(now())
-    except Exception as exc:  # a missing start time only means the usual start is used
-        log_watch(f'could not record the day start: {exc!r}')
     state = load_state(STATE_FILE)
     try:
         outcomes = run_once(client, now(), today, clock(day_start(today)), state,
