@@ -39,9 +39,12 @@ All commands from the repo root in PowerShell unless noted. Python is always the
   overrides it for tests) and catches up the last 3 working days from 08:15 / 09:15. It notifies (`backend/notify.py`),
   then opens `/?review=DATE` in the browser, or sets `pendingReview` (`POST /review`) when an app page is open
   (`/health` `pageOpen`, kept alive by the page's `/health?page=1` poll). State: `runtime/daily_watch.json` (max 4 tries per
-  item per day). The launcher also keeps a start-at-sign-in entry (`backend/autostart.py`: Run key / LaunchAgent /
-  `.desktop`; it runs `backend.launcher --background`, which opens no browser) in step with `ACE_REMINDER`. Saving
-  rules are unchanged: the watcher only drafts; the user reviews and fills.
+  item per day; ACE busy with another job counts none, and when ACE cannot be read the tick stops after one sign-in
+  and counts a try for every waiting day). The launcher also keeps a start-at-sign-in entry (`backend/autostart.py`: Run key / LaunchAgent /
+  `.desktop`; it runs the script `ace_assistant.pyw --background`, which opens no browser — a script path, not `-m`,
+  because Windows starts it in System32) in step with `ACE_REMINDER`, rewriting an entry from another folder or an
+  older version (`autostart.is_current`); switching the setting off in Settings removes it at once. Saving rules are
+  unchanged: the watcher only drafts; the user reviews and fills.
 - `start.ps1` runs `update.ps1` first and only reinstalls/rebuilds when `HEAD` differs from `runtime/built.txt` or the
   tree is dirty (`-Rebuild` forces it, `-Open` opens the browser). Colleagues' copies track `main`, so merging to
   `main` is a release. Never put personal settings in tracked files: they belong in `.env` / `runtime/`.

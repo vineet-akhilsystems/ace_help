@@ -14,7 +14,7 @@ shown with `backend/notify.py`; then `review_day()` picks the day to look at: if
 calls `POST /review` (the page reads `pendingReview`), otherwise it opens `/?review=DATE`. The page
 (`frontend/src/main.jsx`, `reviewFromSearch` / `reviewAction` in `agent.js`) loads the stored draft and the user
 presses Fill. `daily_wanted()` (login saved and `ACE_REMINDER` on) also decides whether `backend/autostart.py` keeps
-the sign-in entry, which runs `backend.launcher --background` (no browser). State: `runtime/daily_watch.json`.
+the sign-in entry, which runs `ace_assistant.pyw --background` (no browser). State: `runtime/daily_watch.json`.
 
 ## Unit tests (repo root, one file at a time)
 
@@ -35,7 +35,8 @@ Frontend: `cd frontend; npm test; npm run build`. Tests must stub the clock, reg
 3. Expect: a notification, then a tab on `/?review=DATE` (or the open tab switching to that day), the draft loaded,
    then press Fill. Remove the setting afterwards.
 4. Start at sign-in: Run key `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `ACE Assistant`
-   (`reg query` it). Turning `ACE_REMINDER` off should remove it within a tick. For autostart only: macOS
+   (`reg query` it; its command is `...\pythonw.exe ...\ace_assistant.pyw --background`). Switching the daily draft
+   off in Settings removes it at once (an `.env` edit: within a tick); an entry with an old command is rewritten. For autostart only: macOS
    `~/Library/LaunchAgents/com.akhilsystems.ace-assistant.plist`, Linux `~/.config/autostart/ace-assistant.desktop`.
 
 ## Pitfalls
