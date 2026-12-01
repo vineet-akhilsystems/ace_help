@@ -10,11 +10,13 @@ def at(day, hh, mm=0):
 
 
 def test_shift_end_and_catchup_start():
-    assert daily_watch.shift_end('9') == time(18)
-    assert daily_watch.shift_end('10') == time(19)
-    assert daily_watch.shift_end('10', '17:30') == time(17, 30)
-    assert daily_watch.catchup_start('9') == time(8, 15)
-    assert daily_watch.catchup_start('10') == time(9, 15)
+    assert daily_watch.shift_end('08:45') == time(18)
+    assert daily_watch.shift_end('09:45') == time(19)
+    assert daily_watch.shift_end('10:30') == time(19, 45)
+    assert daily_watch.shift_end('09:45', '17:30') == time(17, 30)
+    assert daily_watch.catchup_start('08:45') == time(8, 15)
+    assert daily_watch.catchup_start('09:45') == time(9, 15)
+    assert daily_watch.catchup_start('10:30') == time(10)
 
 
 def evening(items):
@@ -24,33 +26,33 @@ def evening(items):
 def test_evening_due_until_midnight_only():
     today = date(2026, 12, 1)
     state = {'done': [], 'tries': {}}
-    assert evening(due_items(at(today, 18, 59), today, '10', state)) == []
+    assert evening(due_items(at(today, 18, 59), today, '09:45', state)) == []
     expected = [Item('evening:2026-12-01:2026-12-01', 'evening', today)]
-    assert evening(due_items(at(today, 19), today, '10', state)) == expected
-    assert evening(due_items(at(today, 22, 30), today, '10', state)) == expected
+    assert evening(due_items(at(today, 19), today, '09:45', state)) == expected
+    assert evening(due_items(at(today, 22, 30), today, '09:45', state)) == expected
     tomorrow = today + timedelta(days=1)
-    assert evening(due_items(at(tomorrow, 0, 30), today, '10', state)) == []
-    assert evening(due_items(at(tomorrow, 0, 30), tomorrow, '10', state)) == []
+    assert evening(due_items(at(tomorrow, 0, 30), today, '09:45', state)) == []
+    assert evening(due_items(at(tomorrow, 0, 30), tomorrow, '09:45', state)) == []
 
 
 def test_no_evening_on_sunday():
     today = date(2026, 12, 6)
-    assert evening(due_items(at(today, 20), today, '10', {'done': [], 'tries': {}})) == []
+    assert evening(due_items(at(today, 20), today, '09:45', {'done': [], 'tries': {}})) == []
 
 
 def test_catchup_days_skip_sunday():
     today = date(2026, 12, 7)
     state = {'done': [], 'tries': {}}
-    items = due_items(at(today, 9, 15), today, '10', state)
+    items = due_items(at(today, 9, 15), today, '09:45', state)
     assert [i.day for i in items if i.slot == 'catchup'] == [
         date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 5)]
     assert items[0].id == 'catchup:2026-12-07:2026-12-03'
-    assert due_items(at(today, 9, 14), today, '10', state) == []
+    assert due_items(at(today, 9, 14), today, '09:45', state) == []
 
 
 def test_catchup_before_evening_in_order():
     today = date(2026, 12, 2)
-    items = due_items(at(today, 20), today, '10', {'done': [], 'tries': {}})
+    items = due_items(at(today, 20), today, '09:45', {'done': [], 'tries': {}})
     assert [i.slot for i in items] == ['catchup'] * 3 + ['evening']
 
 
@@ -58,7 +60,7 @@ def test_done_and_exhausted_items_are_not_due():
     today = date(2026, 12, 7)
     state = {'done': ['catchup:2026-12-07:2026-12-03'],
              'tries': {'catchup:2026-12-07:2026-12-04': 4, 'catchup:2026-12-07:2026-12-05': 3}}
-    items = due_items(at(today, 10), today, '10', state)
+    items = due_items(at(today, 10), today, '09:45', state)
     assert [i.day for i in items] == [date(2026, 12, 5)]
 
 
@@ -121,7 +123,7 @@ def new_state():
 
 def run(client, state=None, preferred='claude'):
     state = new_state() if state is None else state
-    out = run_once(client, at(TODAY, 19, 5), TODAY, '10', state, preferred)
+    out = run_once(client, at(TODAY, 19, 5), TODAY, '09:45', state, preferred)
     return out, state
 
 
@@ -162,7 +164,7 @@ def test_catchup_uses_any_stored_draft():
     old = at(day, 10).astimezone().astimezone(timezone.utc).isoformat()
     state = {'done': [], 'tries': {}}
     c = FakeClient(['missing'], drafts=[(d, old) for d in (day, date(2026, 11, 28), date(2026, 11, 27))])
-    out = run_once(c, at(TODAY, 10), TODAY, '10', state, 'claude')
+    out = run_once(c, at(TODAY, 10), TODAY, '09:45', state, 'claude')
     assert Outcome(day, 'drafted') in out
     assert calls_named(c, 'draft') == []
 
@@ -209,13 +211,13 @@ def test_unreadable_ace_is_asked_once_per_run():
     """A wrong password or no network: one sign-in try per tick, and every waiting day counts a try."""
     c = FakeClient([None])
     state = {'done': [], 'tries': {}}
-    items = due_items(at(TODAY, 10), TODAY, '10', state)
+    items = due_items(at(TODAY, 10), TODAY, '09:45', state)
     assert len(items) == 3  # the catch-up days only
     for n in range(1, 4):
-        assert run_once(c, at(TODAY, 10), TODAY, '10', state, 'claude') == []
+        assert run_once(c, at(TODAY, 10), TODAY, '09:45', state, 'claude') == []
         assert len(calls_named(c, 'check_day')) == n
         assert state['tries'] == {i.id: n for i in items}
-    out = run_once(c, at(TODAY, 10), TODAY, '10', state, 'claude')
+    out = run_once(c, at(TODAY, 10), TODAY, '09:45', state, 'claude')
     assert len(calls_named(c, 'check_day')) == 4
     assert sorted(out) == sorted(Outcome(i.day, 'unreadable') for i in items)
     assert all(i.id in state['done'] for i in items)
@@ -224,7 +226,7 @@ def test_unreadable_ace_is_asked_once_per_run():
 def test_busy_ace_stops_the_run_without_a_try():
     c = FakeClient(['busy'])
     state = {'done': [], 'tries': {}}
-    assert run_once(c, at(TODAY, 10), TODAY, '10', state, 'claude') == []
+    assert run_once(c, at(TODAY, 10), TODAY, '09:45', state, 'claude') == []
     assert len(calls_named(c, 'check_day')) == 1
     assert state == {'done': [], 'tries': {}}
 
@@ -278,8 +280,8 @@ def test_a_day_is_handled_once_per_run():
     # a Monday morning-after: catch-up (Mon 30 Nov looked at from Tue) and no evening duplicate
     c = FakeClient(['filled'])
     state = {'done': [], 'tries': {}}
-    items = due_items(at(TODAY, 19, 5), TODAY, '10', state)
-    run_once(c, at(TODAY, 19, 5), TODAY, '10', state, 'claude')
+    items = due_items(at(TODAY, 19, 5), TODAY, '09:45', state)
+    run_once(c, at(TODAY, 19, 5), TODAY, '09:45', state, 'claude')
     days = [call[1] for call in calls_named(c, 'check_day')]
     assert len(days) == len(set(days))
     assert all(i.id in state['done'] for i in items)
@@ -291,7 +293,7 @@ def test_two_items_for_one_day_are_checked_once(monkeypatch):
     monkeypatch.setattr(daily_watch, 'due_items', lambda *a, **k: items)
     c = FakeClient(['missing'], draft=drafted_result(day))
     state = {'done': [], 'tries': {}}
-    out = run_once(c, at(TODAY, 19, 5), TODAY, '10', state, 'claude')
+    out = run_once(c, at(TODAY, 19, 5), TODAY, '09:45', state, 'claude')
     assert out == [Outcome(day, 'drafted')]
     assert len(calls_named(c, 'check_day')) == 1
     assert state['done'] == ['a', 'b']

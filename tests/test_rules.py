@@ -277,3 +277,34 @@ def test_build_day_plan_with_lunch(monkeypatch):
     assert len(plan.tasks) == 2 and all(t.description.startswith('[ASPL-172905] ') for t in plan.tasks)
     assert plan.totalHours.startswith('09:')
     assert plan.tasks[0].end == '13:00' and plan.tasks[1].start == '14:00'
+
+
+def test_record_day_start_rounds_up_and_clamps():
+    from datetime import datetime
+    import json
+    for hh, mm, expected in ((11, 58, '12:00'), (6, 10, '07:00'), (9, 21, '09:25'), (14, 3, '12:00')):
+        app_rules.DAY_START_FILE.unlink(missing_ok=True)
+        app_rules.record_day_start(datetime(2026, 12, 1, hh, mm))
+        assert json.loads(app_rules.DAY_START_FILE.read_text()) == {'2026-12-01': expected}
+    app_rules.DAY_START_FILE.unlink(missing_ok=True)
+    app_rules.record_day_start(datetime(2026, 12, 1, 4, 30))
+    assert not app_rules.DAY_START_FILE.exists()
+
+
+def test_record_day_start_keeps_the_first_time():
+    from datetime import datetime
+    import json
+    app_rules.record_day_start(datetime(2026, 12, 1, 8, 2))
+    app_rules.record_day_start(datetime(2026, 12, 1, 9, 40))
+    assert json.loads(app_rules.DAY_START_FILE.read_text()) == {'2026-12-01': '08:05'}
+    app_rules.DAY_START_FILE.write_text('not json')
+    app_rules.record_day_start(datetime(2026, 12, 1, 8, 2))
+    assert json.loads(app_rules.DAY_START_FILE.read_text()) == {'2026-12-01': '08:05'}
+
+
+def test_record_day_start_drops_old_days():
+    from datetime import datetime
+    import json
+    app_rules.DAY_START_FILE.write_text(json.dumps({'2026-10-01': '09:00', '2026-11-05': '09:10'}))
+    app_rules.record_day_start(datetime(2026, 12, 1, 9, 0))
+    assert json.loads(app_rules.DAY_START_FILE.read_text()) == {'2026-11-05': '09:10', '2026-12-01': '09:00'}

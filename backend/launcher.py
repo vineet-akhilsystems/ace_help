@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 
 from backend import autostart, notify
-from backend.app_rules import today_ist
+from backend.app_rules import clock, day_start, record_day_start, today_ist
 from backend.config import NO_WINDOW, ROOT, RUNTIME, setting
 from backend.daily_watch import (FIRST_TICK, STATE_FILE, TICK, BackendClient, load_state, message, review_day,
                                  run_once, save_state)
@@ -236,9 +236,13 @@ def watch_tick(url: str, icon_holder: dict, now, client, open_url, send) -> None
     if not wanted:
         return
     today = today_ist()
+    try:
+        record_day_start(now())
+    except Exception as exc:  # a missing start time only means the usual start is used
+        log_watch(f'could not record the day start: {exc!r}')
     state = load_state(STATE_FILE)
     try:
-        outcomes = run_once(client, now(), today, setting('ACE_SHIFT', '10'), state,
+        outcomes = run_once(client, now(), today, clock(day_start(today)), state,
                             setting('AGENT_DEFAULT', 'antigravity'), setting('ACE_DAILY_WATCH_AT'))
     finally:  # keep the tries and done days counted before a failure
         save_state(STATE_FILE, state, today)

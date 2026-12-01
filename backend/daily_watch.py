@@ -28,34 +28,40 @@ class Item(NamedTuple):
     day: date
 
 
-def shift_end(shift: str, override: str = '') -> time:
+def _clock(start: str) -> int:
+    return app_rules.minutes(start)
+
+
+def shift_end(start: str, override: str = '') -> time:
     if override:
         try:
             return time.fromisoformat(override.strip())
         except ValueError:
             pass
-    return time(18) if shift == '9' else time(19)
+    end = _clock(start) + 9 * 60 + 15
+    return time(end // 60, end % 60)
 
 
-def catchup_start(shift: str) -> time:
-    return time(8, 15) if shift == '9' else time(9, 15)
+def catchup_start(start: str) -> time:
+    begin = _clock(start) - 30
+    return time(begin // 60, begin % 60)
 
 
 def item_id(slot: str, today: date, day: date) -> str:
     return f'{slot}:{today.isoformat()}:{day.isoformat()}'
 
 
-def due_items(now: datetime, today: date, shift: str, state: dict, override: str = '') -> list[Item]:
+def due_items(now: datetime, today: date, start: str, state: dict, override: str = '') -> list[Item]:
     """Catch-up days (oldest first), then today's evening draft, minus done and exhausted ones."""
     items: list[Item] = []
-    if now.time() >= catchup_start(shift):
+    if now.time() >= catchup_start(start):
         days, day = [], today
         while len(days) < CATCHUP_DAYS:
             day -= timedelta(days=1)
             if app_rules.is_working_day(day):
                 days.append(day)
         items += [Item(item_id('catchup', today, d), 'catchup', d) for d in reversed(days)]
-    if now.date() == today and app_rules.is_working_day(today) and now.time() >= shift_end(shift, override):
+    if now.date() == today and app_rules.is_working_day(today) and now.time() >= shift_end(start, override):
         items.append(Item(item_id('evening', today, today), 'evening', today))
     done, tries = set(state.get('done', [])), state.get('tries', {})
     return [i for i in items if i.id not in done and tries.get(i.id, 0) < MAX_TRIES]
@@ -218,7 +224,7 @@ def _handle_day(client, day: date, preferred: str, since: datetime | None = None
     return True, None, ''
 
 
-def run_once(client, now: datetime, today: date, shift: str, state: dict, preferred_agent: str,
+def run_once(client, now: datetime, today: date, start: str, state: dict, preferred_agent: str,
              override: str = '') -> list[Outcome]:
     """Check each due day in ACE and draft the empty ones. Updates `state` (the caller saves it)."""
     outcomes: list[Outcome] = []
@@ -230,8 +236,8 @@ def run_once(client, now: datetime, today: date, shift: str, state: dict, prefer
         tries[item.id] = tries.get(item.id, 0) + 1
         return (True, exhausted) if tries[item.id] >= MAX_TRIES else (False, None)
 
-    evening_since = datetime.combine(today, shift_end(shift, override)).astimezone()
-    for item in due_items(now, today, shift, state, override):
+    evening_since = datetime.combine(today, shift_end(start, override)).astimezone()
+    for item in due_items(now, today, start, state, override):
         if unreadable:
             finished, kind = count_try(item, 'unreadable')
             if kind:

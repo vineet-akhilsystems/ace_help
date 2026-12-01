@@ -454,3 +454,43 @@ def test_background_start_with_another_launcher_does_nothing(monkeypatch, tmp_pa
     assert served == [] and opened == []
     served, opened = run_main(monkeypatch, tmp_path, ['--background'], object(), 'http://x')
     assert served == [] and opened == []
+
+
+def test_watch_tick_records_the_day_start_and_passes_it(monkeypatch, tmp_path):
+    from datetime import date, datetime
+    from backend import app_rules
+    seen = {}
+
+    def run_once(client, now, today, start, state, *a):
+        seen['start'] = start
+        return []
+    moment = datetime(2026, 12, 1, 8, 12)
+    monkeypatch.setenv('ACE_START_FROM_PC', '1')
+    monkeypatch.setattr(launcher, 'daily_wanted', lambda: True)
+    monkeypatch.setattr(launcher, 'STATE_FILE', tmp_path / 'daily_watch.json')
+    monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: True)
+    monkeypatch.setattr(launcher, 'today_ist', lambda: date(2026, 12, 1))
+    monkeypatch.setattr(launcher, 'run_once', run_once)
+    launcher.watch_tick('http://x', {}, lambda: moment, FakeClient(False), lambda u: None, lambda *a: None)
+    assert app_rules.DAY_START_FILE.read_text() and seen['start'] == '08:15'
+
+
+def test_watch_tick_survives_a_failed_start_record(monkeypatch, tmp_path):
+    from datetime import date
+    logged, seen = [], {}
+
+    def boom(now):
+        raise OSError('disk full')
+
+    def run_once(client, now, today, start, state, *a):
+        seen['start'] = start
+        return []
+    monkeypatch.setattr(launcher, 'record_day_start', boom)
+    monkeypatch.setattr(launcher, 'log_watch', logged.append)
+    monkeypatch.setattr(launcher, 'daily_wanted', lambda: True)
+    monkeypatch.setattr(launcher, 'STATE_FILE', tmp_path / 'daily_watch.json')
+    monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: True)
+    monkeypatch.setattr(launcher, 'today_ist', lambda: date(2026, 12, 1))
+    monkeypatch.setattr(launcher, 'run_once', run_once)
+    launcher.watch_tick('http://x', {}, lambda: None, FakeClient(False), lambda u: None, lambda *a: None)
+    assert seen['start'] == '09:45' and any('disk full' in line for line in logged)

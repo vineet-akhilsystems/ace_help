@@ -65,6 +65,28 @@ def day_start(day: date) -> int:
     return start_setting()
 
 
+def record_day_start(now: datetime, path=None) -> None:
+    """Notes when the PC was first seen switched on today (the first call at or after 05:00): rounded up to 5 minutes,
+    clamped to 07:00-12:00, kept 30 days. An unreadable file is replaced; a write error reaches the caller."""
+    path = DAY_START_FILE if path is None else path
+    if now.hour < 5:
+        return
+    key = now.date().isoformat()
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    if key in data:
+        return
+    rounded = -(-(now.hour * 60 + now.minute) // 5) * 5
+    data[key] = clock(min(max(rounded, 420), 720))
+    cutoff = (now.date() - timedelta(days=30)).isoformat()
+    data = {day: value for day, value in data.items() if day >= cutoff}
+    path.write_text(json.dumps(data, indent=2, sort_keys=True), encoding='utf-8')
+
+
 def shift_window(day: date | None = None) -> tuple[int, int]:
     # (earliest, latest) first-row start in minutes: start..start+15, or 07:00-12:15 when the PC time is used.
     if start_from_pc():
