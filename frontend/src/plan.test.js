@@ -219,6 +219,14 @@ describe('lunch gap validation',()=>{
   it('counts only the rows toward the total',()=>{
     expect(validation(day([row('09:45','13:00'),row('14:00','19:15')])).length).toBeGreaterThan(0);
   });
+  it('accepts a gap of exactly 30 minutes',()=>
+    expect(validation(day([row('09:45','13:00'),row('13:30','19:15')]))).toEqual([]));
+  it('accepts a gap of exactly 60 minutes',()=>
+    expect(validation(day([row('09:45','13:00'),row('14:00','19:45')]))).toEqual([]));
+  it('accepts a gap starting at 12:00',()=>
+    expect(validation(day([row('09:45','12:00'),row('13:00','19:45')]))).toEqual([]));
+  it('accepts a gap ending at 15:00',()=>
+    expect(validation(day([row('09:45','14:00'),row('15:00','19:45')]))).toEqual([]));
   it('adjustLongDay uses the work sum and keeps the gap',()=>{
     const plan={date:'2026-12-01',totalHours:'09:30',tasks:[row('09:45','13:00'),row('14:00','20:15')]};
     const out=adjustLongDay(plan);

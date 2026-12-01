@@ -26,8 +26,8 @@ export function Welcome({onDone, version = ''}) {
     {error ? <div role="alert" className="error">{error}</div> : <p>Loading…</p>}</div></div>;
 
   const set = patch => { setForm(f => ({...f, ...patch})); setError(''); };
-  const loginProblems = settingsProblems(form, settings.passwordSaved).filter(p => !p.includes('client') && !p.includes('module'));
-  const timesheetProblems = settingsProblems(form, settings.passwordSaved).filter(p => p.includes('client') || p.includes('module'));
+  const loginProblems = settingsProblems(form, settings.passwordSaved).filter(p => !p.includes('client') && !p.includes('module') && !p.includes('start time'));
+  const timesheetProblems = settingsProblems(form, settings.passwordSaved).filter(p => p.includes('client') || p.includes('module') || p.includes('start time'));
 
   async function save() {
     const body = await api('/settings', settingsPayload(form));

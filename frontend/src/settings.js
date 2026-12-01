@@ -7,12 +7,15 @@ export function toggleFolder(folders, folder, on) {
   return on ? [...rest, folder] : rest;
 }
 
+const startOk = t => /^([01]\d|2[0-3]):[0-5]\d$/.test(t) && t >= '07:00' && t <= '12:00';
+
 // What is still missing before the settings can be saved, in plain words.
 export function settingsProblems(form, passwordSaved) {
   const problems = [];
   if (!form.username.trim()) problems.push('Enter your ACE user name.');
   if (!form.password && !passwordSaved) problems.push('Enter your ACE password.');
   if (form.name.trim().length < 2) problems.push('Enter your name as it appears in ACE.');
+  if (typeof form.start === 'string' && !startOk(form.start)) problems.push('Enter a start time between 07:00 and 12:00.');
   if (!form.folders.length) problems.push('Choose at least one folder or drive.');
   if (typeof form.tsClient === 'string' && !form.tsClient.trim()) problems.push('Choose your ACE client.');
   if (typeof form.tsModule === 'string' && !form.tsModule.trim()) problems.push('Choose your ACE module.');

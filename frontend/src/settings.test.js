@@ -107,3 +107,16 @@ describe('start time and lunch', () => {
     expect(settingsPayload(form)).not.toHaveProperty('shift');
   });
 });
+
+describe('start time problems', () => {
+  const base = formFrom({username: 'asha', name: 'Asha K', folders: ['C:\\Work']});
+  const msg = 'Enter a start time between 07:00 and 12:00.';
+  it('blocks an empty, malformed or out-of-range start', () => {
+    for (const start of ['', '9:45', '06:55', '12:05', '13:00']) {
+      expect(settingsProblems({...base, start}, true)).toContain(msg);
+    }
+  });
+  it('accepts 07:00, 09:45 and 12:00', () => {
+    for (const start of ['07:00', '09:45', '12:00']) expect(settingsProblems({...base, start}, true)).not.toContain(msg);
+  });
+});
