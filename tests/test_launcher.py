@@ -297,50 +297,114 @@ def test_messages():
     assert launcher.UPDATED_MESSAGE == 'ACE Assistant was updated. Refresh the page if it is open.'
 
 
-def test_last_working_day_skips_sunday():
-    from datetime import date
-    from backend.launcher import last_working_day
-    assert last_working_day(date(2026, 11, 30)) == date(2026, 11, 28)  # Monday -> Saturday
-    assert last_working_day(date(2026, 11, 28)) == date(2026, 11, 27)
+class FakeClient:
+    def __init__(self, page_open):
+        self.is_open, self.reviewed = page_open, []
+
+    def page_open(self):
+        return self.is_open
+
+    def review(self, day):
+        self.reviewed.append(day)
+        return True
 
 
-def test_reminder_is_due_once_a_day_an_hour_into_the_shift():
+def run_watch(monkeypatch, tmp_path, client, outcomes, wanted=True, ticks=1):
     from datetime import datetime
-    from backend.launcher import reminder_due
-    assert not reminder_due(datetime(2026, 11, 28, 10, 30), '10', None)
-    assert reminder_due(datetime(2026, 11, 28, 11, 0), '10', None)
-    assert reminder_due(datetime(2026, 11, 28, 10, 0), '9', '2026-11-27')
-    assert not reminder_due(datetime(2026, 11, 28, 15, 0), '9', '2026-11-28')
+    from backend import daily_watch
+    sent, opened, calls, synced = [], [], [], []
+    monkeypatch.setattr(launcher, 'daily_wanted', lambda: wanted)
+    monkeypatch.setattr(launcher, 'STATE_FILE', tmp_path / 'daily_watch.json')
+    monkeypatch.setattr(launcher.autostart, 'sync', lambda on, **kw: synced.append(on))
+    monkeypatch.setattr(launcher.autostart, 'is_enabled', lambda **kw: not wanted)
+    monkeypatch.setattr(launcher, 'run_once', lambda *a, **kw: calls.append(a) or outcomes)
+    rounds = iter([True] * ticks + [False])
+    launcher.watch_daily(None, 'http://x', {'icon': 'ICON'}, pause=lambda s, d: next(rounds),
+                         now=lambda: datetime(2026, 12, 1, 19, 30), client=client,
+                         open_url=opened.append, send=lambda *a: sent.append(a))
+    return sent, opened, calls, synced
 
 
-def test_reminder_text_only_for_days_that_need_filling():
+def test_watch_daily_notifies_and_opens_the_day(monkeypatch, tmp_path):
     from datetime import date
-    from backend.launcher import reminder_text
-    day = date(2026, 11, 27)
-    assert reminder_text(day, 'missing') == ("Fri 27 Nov isn't filled in ACE yet. "
-                                             'Open ACE Assistant and draft it in the Timesheet tab.')
-    assert 'partly' in reminder_text(day, 'partial')
-    assert all(reminder_text(day, s) is None for s in ('filled', 'leave', 'unchecked', None))
+    from backend.daily_watch import Outcome
+    sent, opened, calls, synced = run_watch(monkeypatch, tmp_path, FakeClient(False),
+                                            [Outcome(date(2026, 12, 1), 'drafted')])
+    assert len(sent) == 1 and sent[0][1] == launcher.TITLE and sent[0][2] == 'ICON'
+    assert opened == ['http://x/?review=2026-12-01']
+    assert (tmp_path / 'daily_watch.json').exists()
 
 
-def test_watch_reminders_notifies_once_and_retries_when_ace_is_busy(monkeypatch, tmp_path):
+def test_watch_daily_uses_the_open_page(monkeypatch, tmp_path):
+    from datetime import date
+    from backend.daily_watch import Outcome
+    client = FakeClient(True)
+    sent, opened, calls, synced = run_watch(monkeypatch, tmp_path, client, [Outcome(date(2026, 12, 1), 'drafted')])
+    assert client.reviewed == [date(2026, 12, 1)] and opened == []
+
+
+def test_watch_daily_quiet_when_switched_off(monkeypatch, tmp_path):
+    sent, opened, calls, synced = run_watch(monkeypatch, tmp_path, FakeClient(False), [], wanted=False)
+    assert calls == [] and sent == [] and synced == [False]
+
+
+def test_watch_daily_survives_a_bad_tick(monkeypatch, tmp_path):
+    from datetime import date
+    from backend.daily_watch import Outcome
+    boom = iter([RuntimeError('x')])
+
+    def run_once(*a, **kw):
+        error = next(boom, None)
+        if error:
+            raise error
+        return [Outcome(date(2026, 12, 1), 'drafted')]
+    monkeypatch.setattr(launcher, 'daily_wanted', lambda: True)
+    monkeypatch.setattr(launcher, 'STATE_FILE', tmp_path / 'daily_watch.json')
+    monkeypatch.setattr(launcher.autostart, 'sync', lambda on, **kw: None)
+    monkeypatch.setattr(launcher.autostart, 'is_enabled', lambda **kw: True)
+    monkeypatch.setattr(launcher, 'run_once', run_once)
+    sent, rounds = [], iter([True, True, False])
     from datetime import datetime
-    import backend.launcher as launcher
-    monkeypatch.setattr(launcher, 'REMINDER_FILE', tmp_path / 'reminder.json')
-    monkeypatch.setattr(launcher, 'reminder_wanted', lambda: True)
-    monkeypatch.setattr(launcher, 'setting', lambda name, default='', legacy='': default)
-    answers = [None, {'status': 'missing'}, {'status': 'missing'}]
-    checked, shown = [], []
-    rounds = iter([True, True, True, False])
+    launcher.watch_daily(None, 'http://x', {}, pause=lambda s, d: next(rounds), now=lambda: datetime(2026, 12, 1, 19, 30),
+                         client=FakeClient(True), open_url=lambda u: None, send=lambda *a: sent.append(a))
+    assert len(sent) == 1
 
-    class Icon:
-        def notify(self, text, title):
-            shown.append(text)
 
-    def check(url, day):
-        checked.append(day)
-        return answers[len(checked) - 1]
-    launcher.watch_reminders(None, 'http://x', {'icon': Icon()}, pause=lambda s, d: next(rounds),
-                             now=lambda: datetime(2026, 11, 28, 12, 0), check=check)
-    assert len(checked) == 2  # busy once, then checked; not again the same day
-    assert shown == ["Fri 27 Nov isn't filled in ACE yet. Open ACE Assistant and draft it in the Timesheet tab."]
+def test_daily_wanted_needs_a_login_and_the_setting(monkeypatch):
+    values = {'ACE_USERNAME': 'u', 'ACE_PASSWORD': 'p'}
+    monkeypatch.setattr(launcher, 'setting', lambda name, default='', legacy='': values.get(name, default))
+    assert launcher.daily_wanted()
+    values['ACE_REMINDER'] = 'off'
+    assert not launcher.daily_wanted()
+    values.update(ACE_REMINDER='1', ACE_PASSWORD='')
+    assert not launcher.daily_wanted()
+
+
+def run_main(monkeypatch, tmp_path, argv, mutex, url):
+    served, opened = [], []
+    monkeypatch.setattr(launcher, 'RUNTIME', tmp_path)
+    monkeypatch.setattr(launcher, 'LOG', tmp_path / 'app.log')
+    monkeypatch.setattr(launcher.os, 'chdir', lambda p: None)
+    monkeypatch.setattr(sys, 'argv', ['launcher', *argv])
+    monkeypatch.setattr(sys, 'stdout', sys.stdout)
+    monkeypatch.setattr(sys, 'stderr', sys.stderr)
+    monkeypatch.setattr(launcher, 'acquire_mutex', lambda *a, **kw: mutex, raising=False)
+    monkeypatch.setattr(launcher, 'running_url', lambda: url)
+    monkeypatch.setattr(launcher, 'with_splash', lambda work: 0)
+    monkeypatch.setattr(launcher, 'serve', lambda **kw: served.append(kw))
+    monkeypatch.setattr(launcher, 'show_info', lambda text: opened.append(('info', text)))
+    monkeypatch.setattr(launcher.webbrowser, 'open', lambda u: opened.append(('open', u)))
+    launcher.main()
+    return served, opened
+
+
+def test_background_start_does_not_open_the_browser(monkeypatch, tmp_path):
+    served, opened = run_main(monkeypatch, tmp_path, ['--background'], object(), None)
+    assert served and served[0]['open_browser'] is False
+
+
+def test_background_start_with_another_launcher_does_nothing(monkeypatch, tmp_path):
+    served, opened = run_main(monkeypatch, tmp_path, ['--background'], None, 'http://x')
+    assert served == [] and opened == []
+    served, opened = run_main(monkeypatch, tmp_path, ['--background'], object(), 'http://x')
+    assert served == [] and opened == []
