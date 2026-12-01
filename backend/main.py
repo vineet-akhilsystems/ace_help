@@ -33,7 +33,7 @@ from backend.services.excel_online import ExcelOnline
 from backend import app_settings
 from backend.config import NO_WINDOW, ROOT, RUNTIME, save_setting, setting, timesheet_autosave
 from backend.app_rules import clock as clock_text, is_working_day, shift_window, today_ist, working_dates
-from backend.app_models import DayPlan, ts_client, ts_module
+from backend.app_models import DayPlan, ReviewDay, ts_client, ts_module
 from backend.services.ticket_ideas import find_ticket_ideas
 from backend.services.providers import ProviderError, transcribe
 from backend.services import agent_drafts, agent_runner
@@ -79,9 +79,12 @@ LOCAL_ORIGIN_PATTERN = re.compile(r'^http://(localhost|127\.0\.0\.1)(:\d+)?$')
 QUIET_SECONDS = 900  # the app counts as in use this long after the last request (the launcher waits to update)
 # Requests an open page sends on its own every few seconds; they say nothing about the user being at work.
 BACKGROUND_POLLS = {('GET', '/health'), ('GET', '/assign/auto'), ('GET', '/status'), ('GET', '/agent/drafts'),
-                    ('POST', '/status/check-day')}
+                    ('POST', '/status/check-day'), ('POST', '/review'), ('POST', '/review/seen')}
 clock = time.monotonic
 last_activity = None  # clock() when a request other than a background poll last started or finished
+PAGE_OPEN_SECONDS = 60  # an app page counts as open this long after its last /health?page=1 poll
+last_page_poll = None  # clock() when an open app page last polled /health
+pending_review = None  # ISO day the daily watcher drafted and the open page should show
 
 
 def note_activity() -> None:
@@ -170,10 +173,29 @@ def app_busy() -> bool:
 
 
 @app.get('/health')
-async def health():
+async def health(page: int = 0):
+    global last_page_poll
+    if page:
+        last_page_poll = clock()
     lo, hi = shift_window()
-    return {'status': 'ok', 'today': today_ist().isoformat(), 'saveEnabled': timesheet_autosave(),
+    page_open = last_page_poll is not None and clock() - last_page_poll < PAGE_OPEN_SECONDS
+    return {'pageOpen': page_open, 'pendingReview': pending_review, 'status': 'ok', 'today': today_ist().isoformat(), 'saveEnabled': timesheet_autosave(),
             'providers': {name: bool(setting(name + '_API_KEY')) for name in ('SARVAM',)}, 'busy': app_busy(), 'ace': getattr(session, 'activity', None), 'version': app_version(), 'shift': {'start': clock_text(lo), 'earliest': clock_text(lo), 'latest': clock_text(hi)}}
+
+
+@app.post('/review')
+async def review_set(request: ReviewDay):
+    global pending_review
+    pending_review = request.day.isoformat()
+    return {'ok': True}
+
+
+@app.post('/review/seen')
+async def review_seen(request: ReviewDay):
+    global pending_review
+    if pending_review == request.day.isoformat():
+        pending_review = None
+    return {'ok': True}
 
 
 @app.get('/settings')

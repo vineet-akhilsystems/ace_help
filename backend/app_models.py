@@ -30,6 +30,10 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 
 
+class ReviewDay(StrictModel):
+    day: Date
+
+
 class Task(StrictModel):
     client: str = Field(default_factory=ts_client, min_length=1, max_length=200)
     module: str = Field(default_factory=ts_module, min_length=1, max_length=200)
