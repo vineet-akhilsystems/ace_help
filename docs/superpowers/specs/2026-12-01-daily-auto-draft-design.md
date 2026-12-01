@@ -87,7 +87,7 @@ Pure decisions, unit-tested with a fake clock and fake backend:
 
 ### Opening the app on the day
 - `open_review(url, day)`: `webbrowser.open(f'{url}/?review={day}')` — works on every OS.
-- If an app page is already open (the page's `/health` poll was seen in the last 60 s; backend keeps
+- If an app page is already open (the page's `/health` poll was seen in the last 180 s; backend keeps
   `last_page_poll`), do not open a second tab. Instead the watcher calls `POST /review {day}`; the backend keeps it as
   `pendingReview` and `/health` returns it until the page acknowledges it (`POST /review/seen`).
 - Review on the page (both paths: `?review=YYYY-MM-DD` on load, or `pendingReview` from the health poll): switch to the

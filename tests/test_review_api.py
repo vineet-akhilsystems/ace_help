@@ -19,7 +19,7 @@ def test_page_open_only_after_a_page_poll(monkeypatch):
         assert client.get('/health').json()['pageOpen'] is False
         client.get('/health?page=1')
         assert client.get('/health').json()['pageOpen'] is True
-        now[0] += 61
+        now[0] += main.PAGE_OPEN_SECONDS + 1
         assert client.get('/health').json()['pageOpen'] is False
 
 

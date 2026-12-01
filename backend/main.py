@@ -82,7 +82,7 @@ BACKGROUND_POLLS = {('GET', '/health'), ('GET', '/assign/auto'), ('GET', '/statu
                     ('POST', '/status/check-day'), ('POST', '/review'), ('POST', '/review/seen')}
 clock = time.monotonic
 last_activity = None  # clock() when a request other than a background poll last started or finished
-PAGE_OPEN_SECONDS = 60  # an app page counts as open this long after its last /health?page=1 poll
+PAGE_OPEN_SECONDS = 180  # an app page counts as open this long after its last /health?page=1 poll (Chrome slows hidden tabs to ~1 poll a minute)
 last_page_poll = None  # clock() when an open app page last polled /health
 pending_review = None  # ISO day the daily watcher drafted and the open page should show
 
