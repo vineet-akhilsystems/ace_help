@@ -605,3 +605,12 @@ def test_state_is_saved_once_after_both_and_when_the_fill_fails(monkeypatch, tmp
     launcher.watch_tick('http://x', {}, lambda: datetime(2026, 12, 2, 11), FillWatchClient(),
                         lambda u: None, lambda *a: None)  # a failed fill must not stop the tick
     assert saves == [1, 1]
+
+
+def test_a_day_drafted_and_saved_in_one_tick_is_not_opened_for_review(monkeypatch, tmp_path):
+    from datetime import date
+    from backend.daily_watch import Outcome
+    day = date(2026, 12, 1)
+    _, sent, order = fill_tick(monkeypatch, tmp_path, ON, run_outcomes=[Outcome(day, 'drafted')],
+                               fill_outcomes=[Outcome(day, 'auto_saved')])
+    assert len(sent) == 1 and 'drafted' not in sent[0][0] and 'filled and saved' in sent[0][0]

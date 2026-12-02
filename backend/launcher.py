@@ -26,7 +26,7 @@ from backend import autostart, notify
 from backend.app_rules import clock, day_start, lunch_time, record_day_start, today_ist
 from backend.config import NO_WINDOW, ROOT, RUNTIME, setting, timesheet_autosave
 from backend.daily_watch import (FIRST_TICK, STATE_FILE, TICK, BackendClient, fill_overdue, load_state, message,
-                                 review_day, run_once, save_state)
+                                 reconcile, review_day, run_once, save_state)
 
 HOST = '127.0.0.1'
 ICON = ROOT / 'assets' / 'ace.ico'
@@ -265,6 +265,7 @@ def watch_tick(url: str, icon_holder: dict, now, client, open_url, send) -> None
                 log_watch(f'auto-fill failed: {exc!r}')
     finally:  # keep the tries and done days counted before a failure
         save_state(STATE_FILE, state, today)
+    outcomes = reconcile(outcomes)
     if not outcomes:
         return
     log_watch(', '.join(f'{o.day.isoformat()} {o.kind}' for o in outcomes))

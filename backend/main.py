@@ -31,6 +31,7 @@ from backend.assign_rules import (SETTINGS_FILE as ASSIGN_SETTINGS_FILE, AssignS
                                   load_settings as load_assign_settings, save_settings as save_assign_settings)
 from backend.services.excel_online import ExcelOnline
 from backend import app_settings
+from backend.daily_watch import overdue_days
 from backend.config import NO_WINDOW, ROOT, RUNTIME, save_setting, setting, timesheet_autosave
 from backend.app_rules import clock as clock_text, day_start, is_working_day, lunch_time, shift_window, today_ist, working_dates
 from backend.app_models import DayPlan, ReviewDay, ts_client, ts_module
@@ -84,6 +85,8 @@ clock = time.monotonic
 last_activity = None  # clock() when a request other than a background poll last started or finished
 PAGE_OPEN_SECONDS = 180  # an app page counts as open this long after its last /health?page=1 poll (Chrome slows hidden tabs to ~1 poll a minute)
 last_page_poll = None  # clock() when an open app page last polled /health
+last_page_day = None  # (date, clock()) of the day the open app page last said it shows
+AUDIT_FILE = RUNTIME / 'audit.jsonl'
 pending_review = None  # ISO day the daily watcher drafted and the open page should show
 
 
@@ -173,10 +176,11 @@ def app_busy() -> bool:
 
 
 @app.get('/health')
-async def health(page: int = 0):
-    global last_page_poll
+async def health(page: int = 0, day: str = ''):
+    global last_page_poll, last_page_day
     if page:
         last_page_poll = clock()
+        last_page_day = (day, clock()) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', day) else None
     today = today_ist()
     lo, hi = shift_window(today)
     lunch = lunch_time()
@@ -373,19 +377,45 @@ class AutoFillRequest(BaseModel):
     day: date
 
 
+def page_shows(day: str) -> bool:
+    """True when an open app page said, recently, that it is showing this date (the user may be editing it)."""
+    return bool(last_page_day and last_page_day[0] == day and clock() - last_page_day[1] < PAGE_OPEN_SECONDS)
+
+
+def auto_saved_before(day: date) -> bool:
+    """The audit log holds a save of this day made by the auto-fill (one the launcher may not have heard about)."""
+    try:
+        lines = AUDIT_FILE.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if (record.get('event') == 'saved' and record.get('auto') is True
+                and (record.get('plan') or {}).get('date') == day.isoformat()):
+            return True
+    return False
+
+
 @app.post('/fill/auto')
 async def fill_auto(request: AutoFillRequest):
     """The launcher's morning fill: one past day that is still empty in ACE is filled from its stored draft and saved.
 
-    The checks happen here, in one place: the day, ACE (only missing or failed days), the draft and the day rules.
-    Saves only when the user turned on "Save timesheets in ACE automatically"."""
+    The checks happen here, in one place: the settings, the day, ACE (only missing or failed days), the draft, the day
+    rules, and whether the user has the day open (decided under the ACE lock, in portal.fill)."""
     day = request.day
-    if not is_working_day(day) or day >= today_ist():
-        raise HTTPException(422, 'Only past working days can be filled automatically.')
+    if not (app_settings.auto_fill_on() and timesheet_autosave()):
+        raise HTTPException(422, 'Auto-fill is off. Turn on "Fill and save my timesheet myself" and auto-save in Settings.')
+    if day not in overdue_days(today_ist()):
+        raise HTTPException(422, 'Only the last three working days before today can be filled automatically.')
     if session.lock.locked():
         raise HTTPException(409, busy_message(session))
     checked = await scanner.scan_day(day)
     if checked.get('status') not in ('missing', 'failed'):
+        if auto_saved_before(day):  # saved earlier by the auto-fill, perhaps unseen by the launcher: say so once
+            return {'status': 'saved', 'message': f'{day:%d %b} was filled and saved from the draft.'}
         return {'status': 'not_empty', 'message': f'{day:%d %b} is not empty in ACE, so it was left alone.'}
     plan = agent_drafts.store.load(day)  # loads through DayPlan, which applies the day rules
     if plan is None:
@@ -395,11 +425,16 @@ async def fill_auto(request: AutoFillRequest):
     problem = app_settings.unknown_ace_field([plan])
     if problem:
         return {'status': 'invalid', 'message': problem}
-    result = await portal.fill([plan], save=timesheet_autosave())
+    result = await portal.fill([plan], save=True, auto=True, in_use=page_shows)
     filled = (result.get('days') or [{}])[0]
+    state = filled.get('status')
     if result.get('saved'):
         return {'status': 'saved', 'message': f'{day:%d %b} was filled and saved from the draft.'}
-    if filled.get('status') == 'filled':
+    if state == 'in_use':
+        return {'status': 'in_use', 'message': filled.get('message') or f'{day:%d %b} is in use.'}
+    if state == 'skipped':  # rows were saved in between: not ours to touch
+        return {'status': 'not_empty', 'message': filled.get('message') or f'{day:%d %b} already has saved rows.'}
+    if state == 'filled':
         return {'status': 'filled', 'message': filled.get('message') or f'{day:%d %b} was filled, not saved.'}
     return {'status': 'not_saved', 'message': filled.get('message') or f'{day:%d %b} could not be saved.'}
 

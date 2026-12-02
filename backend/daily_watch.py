@@ -268,6 +268,22 @@ def run_once(client, now: datetime, today: date, start: str, state: dict, prefer
     return outcomes
 
 
+def overdue_days(today: date) -> list[date]:
+    """The last CATCHUP_DAYS working days before today, oldest first (the days auto-fill may touch)."""
+    days, day = [], today
+    while len(days) < CATCHUP_DAYS:
+        day -= timedelta(days=1)
+        if app_rules.is_working_day(day):
+            days.append(day)
+    return list(reversed(days))
+
+
+def reconcile(outcomes: list[Outcome]) -> list[Outcome]:
+    """A day drafted and then filled and saved in one tick is announced as saved only (no 'review it' for it)."""
+    saved = {o.day for o in outcomes if o.kind == 'auto_saved'}
+    return [o for o in outcomes if not (o.kind == 'drafted' and o.day in saved)]
+
+
 def fill_overdue(client, now: datetime, today: date, state: dict, at: time) -> list[Outcome]:
     """From `at` on, fill and save the last working days before today that are still empty in ACE, from their draft.
 
@@ -276,29 +292,27 @@ def fill_overdue(client, now: datetime, today: date, state: dict, at: time) -> l
     """
     if now.time() < at:
         return []
-    days, day = [], today
-    while len(days) < CATCHUP_DAYS:
-        day -= timedelta(days=1)
-        if app_rules.is_working_day(day):
-            days.append(day)
     done, tries = state.setdefault('done', []), state.setdefault('tries', {})
+    seen = {i.rsplit(':', 1)[-1] for i in done if i.startswith('announced:')}  # told about on an earlier morning
     outcomes: list[Outcome] = []
-    for day in reversed(days):
+    for day in overdue_days(today):
         id_ = item_id('autofill', today, day)
-        if id_ in done or tries.get(id_, 0) >= MAX_TRIES:
+        if id_ in done or day.isoformat() in seen or tries.get(id_, 0) >= MAX_TRIES:
             continue
         status = (client.auto_fill(day) or {}).get('status')
         if status == 'busy':
             break
+        if status == 'in_use':  # the user has this day open: no try, no notice, ask again next tick
+            continue
         if status in ('not_empty', 'no_draft'):
             done.append(id_)
         elif status in ('saved', 'invalid'):
-            done.append(id_)
+            done += [id_, item_id('announced', today, day)]
             outcomes.append(Outcome(day, 'auto_saved' if status == 'saved' else 'auto_invalid'))
         else:  # unreachable, not saved, or an answer this version does not know: try again later
             tries[id_] = tries.get(id_, 0) + 1
             if tries[id_] >= MAX_TRIES:
-                done.append(id_)
+                done += [id_, item_id('announced', today, day)]
                 outcomes.append(Outcome(day, 'auto_failed'))
     return outcomes
 

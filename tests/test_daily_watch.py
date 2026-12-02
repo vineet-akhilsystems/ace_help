@@ -492,7 +492,7 @@ def test_auto_fill_fills_oldest_first_at_the_fill_time():
     out, state = fill(client)
     assert client.calls == PAST3
     assert out == [Outcome(d, 'auto_saved') for d in PAST3]
-    assert state['done'] == [f'autofill:2026-12-02:{d.isoformat()}' for d in PAST3]
+    assert [i for i in state['done'] if i.startswith('autofill')] == [f'autofill:2026-12-02:{d.isoformat()}' for d in PAST3]
     assert fill(client, state)[0] == [] and len(client.calls) == 3  # done days are not asked again
 
 
@@ -511,7 +511,7 @@ def test_auto_fill_invalid_draft():
     client = FillClient(['invalid'])
     out, state = fill(client)
     assert out == [Outcome(d, 'auto_invalid') for d in PAST3]
-    assert len(state['done']) == 3
+    assert len([i for i in state['done'] if i.startswith('autofill')]) == 3
     assert fill(client, state)[0] == []  # one notice, never repeated
 
 
@@ -595,3 +595,35 @@ def test_auto_fill_client_posts_the_day_and_reads_busy(monkeypatch):
     assert client.auto_fill(TODAY) is None
     fail(OSError('down'))
     assert client.auto_fill(TODAY) is None
+
+
+def test_auto_fill_in_use_skips_without_a_try_and_continues():
+    client = FillClient(['in_use', 'saved', 'saved'])
+    out, state = fill(client)
+    assert client.calls == PAST3 and out == [Outcome(d, 'auto_saved') for d in PAST3[1:]]
+    assert state['tries'] == {} and [i for i in state['done'] if i.startswith('autofill')] == [f'autofill:2026-12-02:{d.isoformat()}' for d in PAST3[1:]]
+    client = FillClient(['saved'])
+    again, _ = fill(client, state)  # the next tick asks for the day that was in use
+    assert client.calls == PAST3[:1]
+
+
+def test_auto_fill_does_not_announce_a_day_again_on_a_later_morning():
+    client = FillClient(['saved'])
+    state = {'done': ['autofill:2026-12-01:2026-11-30', 'announced:2026-12-01:2026-11-30'], 'tries': {}}
+    out, _ = fill(client, state, today=date(2026, 12, 2))
+    assert date(2026, 11, 30) not in client.calls
+
+
+def test_drafted_and_saved_in_one_tick_is_announced_as_saved_only():
+    d1, d2 = date(2026, 12, 1), date(2026, 11, 30)
+    merged = daily_watch.reconcile([Outcome(d1, 'drafted'), Outcome(d2, 'drafted'), Outcome(d1, 'auto_saved')])
+    assert merged == [Outcome(d2, 'drafted'), Outcome(d1, 'auto_saved')]
+    assert review_day(merged) == d2
+    assert daily_watch.reconcile([Outcome(d1, 'no_work')]) == [Outcome(d1, 'no_work')]
+
+
+def test_auto_fill_asks_again_a_day_that_had_no_draft_yesterday():
+    client = FillClient(['saved'])
+    state = {'done': ['autofill:2026-12-01:2026-11-30'], 'tries': {}}  # quiet outcome only
+    fill(client, state)
+    assert date(2026, 11, 30) in client.calls

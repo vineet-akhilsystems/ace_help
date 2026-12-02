@@ -173,6 +173,7 @@ class Timesheets:
         self.session = session
         self.drafts = {}
         self.shown = {}  # date -> open tab showing a day that already had entries
+        self.auto_run = False  # True while the launcher's auto-fill holds the lock: audit lines carry it
         self.unconfirmed = set()  # dates whose Save click was not confirmed: never clicked again
         self.ticket_cache = None  # None = never loaded; [] = loaded, none assigned
         self.load_cached_tickets()
@@ -219,7 +220,7 @@ class Timesheets:
     def audit(self, plan, event, rows, detail='', submitted=False):
         record = {'at': datetime.now(timezone.utc).isoformat(), 'event': event,
                   'plan': plan.model_dump(mode='json'), 'observedRows': rows, 'detail': detail,
-                  'submitted': submitted}
+                  'submitted': submitted, 'auto': self.auto_run}
         with (RUNTIME / 'audit.jsonl').open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + '\n')
 
@@ -445,23 +446,41 @@ class Timesheets:
             self.audit(plan, 'interrupted', actual, message)
             return {'date': day, 'status': 'interrupted', 'gridRows': actual, 'message': message}
 
-    async def fill(self, plans, save=False):
+    def tab_open(self, day):
+        """True when a not-closed ACE tab of ours holds this date (an unsaved fill or a day shown to the user)."""
+        tabs = [(self.drafts.get(day) or {}).get('page'), self.shown.get(day)]
+        return any(t is not None and not t.is_closed() for t in tabs)
+
+    async def fill(self, plans, save=False, auto=False, in_use=None):
+        """auto: the launcher's own fill. A day in use (an open tab of ours, or in_use(day) says the user has it on
+        screen) is then left alone, decided here under the lock so nothing can start in between."""
         if len({p.date for p in plans}) != len(plans):
             raise ValueError('Duplicate dates in a fill request are not allowed.')
         label = 'Filling and saving the timesheet in ACE' if save else 'Filling the timesheet in ACE'
+        if auto:
+            label = 'Auto-filling and saving the timesheet in ACE' if save else 'Auto-filling the timesheet in ACE'
         async with work(self.session, f'{label} ({len(plans)} day(s))', stoppable=True):
             results, not_started = [], []
             blocked = False  # after an unconfirmed Save, the remaining days are only filled
-            for i, plan in enumerate(plans):
-                if should_stop(self.session):  # Stop takes effect between days, never inside one
-                    not_started = [p.date for p in plans[i:]]
-                    break
-                result = await self.fill_one(plan, save=save and not blocked)
-                if blocked and result['status'] == 'filled':
-                    result['message'] = ("Not saved: an earlier day's Save could not be confirmed. "
-                                         'Check ACE, then save this day yourself.')
-                blocked = blocked or result['status'] == 'unconfirmed'
-                results.append(result)
+            self.auto_run = auto
+            try:
+                for i, plan in enumerate(plans):
+                    if should_stop(self.session):  # Stop takes effect between days, never inside one
+                        not_started = [p.date for p in plans[i:]]
+                        break
+                    day = plan.date.isoformat() if auto else ''
+                    if auto and (self.tab_open(day) or (in_use and in_use(day))):
+                        results.append({'date': day, 'status': 'in_use',
+                                        'message': f'{day} is open in ACE or in ACE Assistant, so it was left alone.'})
+                        continue
+                    result = await self.fill_one(plan, save=save and not blocked)
+                    if blocked and result['status'] == 'filled':
+                        result['message'] = ("Not saved: an earlier day's Save could not be confirmed. "
+                                             'Check ACE, then save this day yourself.')
+                    blocked = blocked or result['status'] == 'unconfirmed'
+                    results.append(result)
+            finally:
+                self.auto_run = False
             return {'days': results, 'notStarted': not_started, 'stopped': bool(not_started),
                     'saved': bool(save and results and all(d['status'] == 'saved' for d in results))}
 

@@ -26,13 +26,16 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(main.agent_drafts, 'store', store)
     monkeypatch.setattr(main, 'today_ist', lambda: TODAY)
     monkeypatch.setattr(main, 'timesheet_autosave', lambda: True)
+    monkeypatch.setattr(main.app_settings, 'auto_fill_on', lambda: True)
+    monkeypatch.setattr(main, 'last_page_day', None, raising=False)
+    monkeypatch.setattr(main, 'AUDIT_FILE', tmp_path / 'audit.jsonl', raising=False)
     monkeypatch.setattr(main.app_settings, 'unknown_ace_field', lambda plans: None)
     fills = []
 
     async def scan_day(day):
         return {'date': day.isoformat(), 'status': env.status}
 
-    async def fill(plans, save=False):
+    async def fill(plans, save=False, **kw):
         fills.append((plans, save))
         return env.result
 
@@ -61,11 +64,13 @@ def test_failed_day_is_filled_too(env):
     assert post().json()['status'] == 'saved'
 
 
-def test_filled_but_not_saved_when_autosave_is_off(env, monkeypatch):
-    monkeypatch.setattr(main, 'timesheet_autosave', lambda: False)
+def test_refused_when_auto_fill_or_autosave_is_off(env, monkeypatch):
     env.store.save(good_plan())
-    env.result = {'days': [{'status': 'filled'}], 'saved': False}
-    assert post().json()['status'] == 'filled' and env.fills[0][1] is False
+    monkeypatch.setattr(main, 'timesheet_autosave', lambda: False)
+    assert post().status_code == 422 and env.fills == []
+    monkeypatch.setattr(main, 'timesheet_autosave', lambda: True)
+    monkeypatch.setattr(main.app_settings, 'auto_fill_on', lambda: False)
+    assert post().status_code == 422 and env.fills == []
 
 
 def test_unconfirmed_save_is_not_saved(env):
@@ -117,3 +122,144 @@ def test_busy_ace_answers_409(env, monkeypatch):
 def test_needs_the_client_header(env):
     with TestClient(app) as client:
         assert client.post('/fill/auto', json={'day': DAY.isoformat()}).status_code == 403
+
+
+def test_a_skipped_fill_means_the_day_is_not_empty(env):
+    env.store.save(good_plan())
+    env.result = {'days': [{'status': 'skipped', 'message': 'Rows already saved.'}], 'saved': False}
+    assert post().json()['status'] == 'not_empty'
+
+
+def test_in_use_day_is_not_filled_and_says_so(env):
+    env.store.save(good_plan())
+    env.result = {'days': [{'status': 'in_use', 'message': 'open in ACE'}], 'saved': False}
+    assert post().json()['status'] == 'in_use'
+
+
+def test_the_page_check_sees_a_day_on_screen(env, monkeypatch):
+    env.store.save(good_plan())
+    seen = {}
+
+    async def fill(plans, save=False, in_use=None, **kw):
+        seen['now'] = in_use(DAY.isoformat()), in_use('2026-11-30')
+        return env.result
+    monkeypatch.setattr(main.portal, 'fill', fill)
+    monkeypatch.setattr(main, 'clock', lambda: 1000.0)
+    with TestClient(app) as client:
+        client.get(f'/health?page=1&day={DAY.isoformat()}')
+        client.post('/fill/auto', json={'day': DAY.isoformat()}, headers=HEADERS)
+        assert seen['now'] == (True, False)
+        monkeypatch.setattr(main, 'clock', lambda: 1000.0 + main.PAGE_OPEN_SECONDS + 1)
+        client.post('/fill/auto', json={'day': DAY.isoformat()}, headers=HEADERS)
+        assert seen['now'] == (False, False)  # the page has not reported the date for too long
+        monkeypatch.setattr(main, 'clock', lambda: 1000.0)
+        client.get('/health?page=1')  # a poll with no day clears it
+        client.post('/fill/auto', json={'day': DAY.isoformat()}, headers=HEADERS)
+        assert seen['now'] == (False, False)
+
+
+def audit_line(day, event, auto):
+    return json.dumps({'at': '2026-12-02T04:00:00+00:00', 'event': event, 'plan': {'date': day.isoformat()},
+                       'auto': auto}) + '\n'
+
+
+def test_an_unseen_auto_save_is_announced_once_more(env):
+    env.store.save(good_plan())
+    env.status = 'filled'
+    main.AUDIT_FILE.write_text(audit_line(DAY, 'saved', True), encoding='utf-8')
+    assert post().json()['status'] == 'saved' and env.fills == []
+
+
+def test_a_save_the_user_made_is_not_announced(env):
+    env.status = 'filled'
+    main.AUDIT_FILE.write_text(audit_line(DAY, 'saved', False) + audit_line(DAY, 'skipped_existing', True),
+                               encoding='utf-8')
+    assert post().json()['status'] == 'not_empty'
+
+
+def test_only_the_last_three_working_days_are_filled(env):
+    assert post(date(2026, 11, 27)).status_code == 422  # Fri: the 3 are Sat 28, Mon 30, Tue 1
+    assert post(date(2026, 11, 28)).status_code != 422
+
+
+# ---- the lock section in Timesheets.fill ----
+
+def run_async(coro):
+    import asyncio
+    return asyncio.run(coro)
+
+
+def test_timesheets_fill_skips_an_in_use_day_in_the_lock_and_labels_it_auto():
+    from types import SimpleNamespace
+    from backend.app_session import Session
+    from backend.app_timesheet import Timesheets
+
+    async def go():
+        session = Session()
+        portal = Timesheets(session)
+        seen = []
+
+        async def fill_one(plan, save=False):
+            seen.append((plan.date, session.activity['label'], portal.auto_run))
+            return {'date': plan.date.isoformat(), 'status': 'saved'}
+        portal.fill_one = fill_one
+        plans = [SimpleNamespace(date=date(2026, 11, 30)), SimpleNamespace(date=DAY)]
+        result = await portal.fill(plans, save=True, auto=True, in_use=lambda d: d == '2026-11-30')
+        return seen, result, portal.auto_run
+    seen, result, after = run_async(go())
+    assert [d['status'] for d in result['days']] == ['in_use', 'saved']
+    assert seen == [(DAY, 'Auto-filling and saving the timesheet in ACE (2 day(s))', True)] and after is False
+
+
+def test_timesheets_fill_skips_a_day_with_an_open_tab():
+    from types import SimpleNamespace
+    from backend.app_session import Session
+    from backend.app_timesheet import Timesheets
+    page = SimpleNamespace(is_closed=lambda: False)
+    closed = SimpleNamespace(is_closed=lambda: True)
+
+    async def go():
+        portal = Timesheets(Session())
+        portal.drafts = {'2026-12-01': {'page': page, 'fingerprint': 'x'}}
+        portal.shown = {'2026-11-30': page, '2026-11-28': closed}
+        called = []
+
+        async def fill_one(plan, save=False):
+            called.append(plan.date)
+            return {'date': plan.date.isoformat(), 'status': 'saved'}
+        portal.fill_one = fill_one
+        plans = [SimpleNamespace(date=date(2026, 11, 28)), SimpleNamespace(date=date(2026, 11, 30)),
+                 SimpleNamespace(date=DAY)]
+        return await portal.fill(plans, save=True, auto=True), called
+    result, called = run_async(go())
+    assert [d['status'] for d in result['days']] == ['saved', 'in_use', 'in_use'] and called == [date(2026, 11, 28)]
+
+
+def test_a_normal_fill_never_skips_for_in_use():
+    from types import SimpleNamespace
+    from backend.app_session import Session
+    from backend.app_timesheet import Timesheets
+
+    async def go():
+        portal = Timesheets(Session())
+        portal.drafts = {'2026-12-01': {'page': SimpleNamespace(is_closed=lambda: False), 'fingerprint': 'x'}}
+
+        async def fill_one(plan, save=False):
+            return {'date': plan.date.isoformat(), 'status': 'filled'}
+        portal.fill_one = fill_one
+        return await portal.fill([SimpleNamespace(date=DAY)])
+    assert run_async(go())['days'][0]['status'] == 'filled'
+
+
+def test_audit_marks_auto_runs(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from backend import app_timesheet
+    from backend.app_session import Session
+    monkeypatch.setattr(app_timesheet, 'RUNTIME', tmp_path)
+    portal = app_timesheet.Timesheets(Session())
+    plan = good_plan()
+    portal.audit(plan, 'saved', [])
+    portal.auto_run = True
+    portal.audit(plan, 'saved', [])
+    records = [json.loads(line) for line in (tmp_path / 'audit.jsonl').read_text().splitlines()]
+    assert [r['auto'] for r in records] == [False, True]
