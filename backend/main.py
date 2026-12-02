@@ -382,13 +382,16 @@ def page_shows(day: str) -> bool:
     return bool(last_page_day and last_page_day[0] == day and clock() - last_page_day[1] < PAGE_OPEN_SECONDS)
 
 
-def auto_saved_before(day: date) -> bool:
+def _auto_saved_before(day: date) -> bool:
     """The audit log holds a save of this day made by the auto-fill (one the launcher may not have heard about)."""
     try:
         lines = AUDIT_FILE.read_text(encoding='utf-8').splitlines()
     except OSError:
         return False
+    needle = day.isoformat()
     for line in lines:
+        if '"auto": true' not in line or needle not in line:  # cheap pre-filter before parsing
+            continue
         try:
             record = json.loads(line)
         except ValueError:
@@ -414,7 +417,7 @@ async def fill_auto(request: AutoFillRequest):
         raise HTTPException(409, busy_message(session))
     checked = await scanner.scan_day(day)
     if checked.get('status') not in ('missing', 'failed'):
-        if auto_saved_before(day):  # saved earlier by the auto-fill, perhaps unseen by the launcher: say so once
+        if await asyncio.to_thread(_auto_saved_before, day):  # saved earlier by the auto-fill, perhaps unseen by the launcher: say so once
             return {'status': 'saved', 'message': f'{day:%d %b} was filled and saved from the draft.'}
         return {'status': 'not_empty', 'message': f'{day:%d %b} is not empty in ACE, so it was left alone.'}
     plan = agent_drafts.store.load(day)  # loads through DayPlan, which applies the day rules

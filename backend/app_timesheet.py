@@ -173,6 +173,7 @@ class Timesheets:
         self.session = session
         self.drafts = {}
         self.shown = {}  # date -> open tab showing a day that already had entries
+        self.auto_tabs = set()  # dates whose shown tab was opened by an auto run (not the user's)
         self.auto_run = False  # True while the launcher's auto-fill holds the lock: audit lines carry it
         self.unconfirmed = set()  # dates whose Save click was not confirmed: never clicked again
         self.ticket_cache = None  # None = never loaded; [] = loaded, none assigned
@@ -340,6 +341,8 @@ class Timesheets:
         fingerprint = hashlib.sha256(plan.model_dump_json().encode()).hexdigest()
         expected = expected_rows(plan)
         draft = self.drafts.get(day)
+        if draft and not self.auto_run:
+            draft['auto'] = False  # a manual Fill takes the tab over: it is the user's from now on
         actual = []
         page = None
         try:
@@ -382,13 +385,14 @@ class Timesheets:
                     if shown and not shown.is_closed():
                         await shown.close()
                     self.shown[day] = page
+                    (self.auto_tabs.add if self.auto_run else self.auto_tabs.discard)(day)
                     await page.bring_to_front()
                     same = len(actual) == len(expected) and prefix_matches(actual, expected)
                     message = (('These are the same rows as this plan, so the day is already saved in ACE. '
                                 if same else 'ACE already has saved entries for this date that differ from this plan. ')
                                + 'Nothing was added. The date is open in the ACE browser for you to check.')
                     return {'date': day, 'status': 'skipped', 'message': message, 'gridRows': actual}
-                draft = {'page': page, 'fingerprint': fingerprint}
+                draft = {'page': page, 'fingerprint': fingerprint, 'auto': self.auto_run}
                 self.drafts[day] = draft
             tasks_to_add = plan.tasks[len(actual):]
             if tasks_to_add:
@@ -448,7 +452,9 @@ class Timesheets:
 
     def tab_open(self, day):
         """True when a not-closed ACE tab of ours holds this date (an unsaved fill or a day shown to the user)."""
-        tabs = [(self.drafts.get(day) or {}).get('page'), self.shown.get(day)]
+        draft = self.drafts.get(day) or {}
+        tabs = [None if draft.get('auto') else draft.get('page'),  # our own unfinished auto tab is retried, not "in use"
+                None if day in self.auto_tabs else self.shown.get(day)]
         return any(t is not None and not t.is_closed() for t in tabs)
 
     async def fill(self, plans, save=False, auto=False, in_use=None):

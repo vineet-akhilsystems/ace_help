@@ -306,13 +306,16 @@ def fill_overdue(client, now: datetime, today: date, state: dict, at: time) -> l
             continue
         if status in ('not_empty', 'no_draft'):
             done.append(id_)
-        elif status in ('saved', 'invalid'):
-            done += [id_, item_id('announced', today, day)]
-            outcomes.append(Outcome(day, 'auto_saved' if status == 'saved' else 'auto_invalid'))
+        elif status == 'saved':
+            done += [id_, item_id('announced', today, day)]  # told once, never again
+            outcomes.append(Outcome(day, 'auto_saved'))
+        elif status == 'invalid':  # an unfilled day keeps being chased: it may be announced again next morning
+            done.append(id_)
+            outcomes.append(Outcome(day, 'auto_invalid'))
         else:  # unreachable, not saved, or an answer this version does not know: try again later
             tries[id_] = tries.get(id_, 0) + 1
             if tries[id_] >= MAX_TRIES:
-                done += [id_, item_id('announced', today, day)]
+                done.append(id_)
                 outcomes.append(Outcome(day, 'auto_failed'))
     return outcomes
 

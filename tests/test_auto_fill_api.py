@@ -263,3 +263,58 @@ def test_audit_marks_auto_runs(tmp_path, monkeypatch):
     portal.audit(plan, 'saved', [])
     records = [json.loads(line) for line in (tmp_path / 'audit.jsonl').read_text().splitlines()]
     assert [r['auto'] for r in records] == [False, True]
+
+
+def test_our_own_unfinished_tab_does_not_make_the_day_in_use():
+    from types import SimpleNamespace
+    from backend.app_session import Session
+    from backend.app_timesheet import Timesheets
+    open_tab = SimpleNamespace(is_closed=lambda: False)
+
+    async def go():
+        portal = Timesheets(Session())
+        calls = []
+
+        async def fill_one(plan, save=False):
+            calls.append(plan.date)
+            day = plan.date.isoformat()
+            portal.drafts[day] = {'page': open_tab, 'fingerprint': 'x', 'auto': portal.auto_run}  # as fill_one does
+            return {'date': day, 'status': 'interrupted'}
+        portal.fill_one = fill_one
+        plan = SimpleNamespace(date=DAY)
+        first = await portal.fill([plan], save=True, auto=True)
+        second = await portal.fill([plan], save=True, auto=True)  # the next tick: a try, not in_use
+        portal.drafts[DAY.isoformat()]['auto'] = False  # the user did a manual Fill on it: theirs from now on
+        third = await portal.fill([plan], save=True, auto=True)
+        return first, second, third, calls
+    first, second, third, calls = run_async(go())
+    assert first['days'][0]['status'] == 'interrupted' and second['days'][0]['status'] == 'interrupted'
+    assert third['days'][0]['status'] == 'in_use' and len(calls) == 2
+
+
+def test_a_tab_shown_by_an_auto_skip_is_not_in_use_but_a_users_is():
+    from types import SimpleNamespace
+    from backend.app_session import Session
+    from backend.app_timesheet import Timesheets
+    portal = Timesheets(Session())
+    portal.shown['2026-12-01'] = SimpleNamespace(is_closed=lambda: False)
+    portal.auto_tabs.add('2026-12-01')
+    portal.shown['2026-11-30'] = SimpleNamespace(is_closed=lambda: False)
+    assert portal.tab_open('2026-12-01') is False and portal.tab_open('2026-11-30') is True
+
+
+def test_four_unfinished_auto_tries_are_four_not_saved_answers(env, monkeypatch):
+    """The endpoint keeps answering not_saved (so the watcher counts tries) while our own tab stays open."""
+    from types import SimpleNamespace
+    from backend.app_session import Session
+    from backend.app_timesheet import Timesheets
+    env.store.save(good_plan())
+    portal = Timesheets(Session())
+
+    async def fill_one(plan, save=False):
+        portal.drafts[plan.date.isoformat()] = {'page': SimpleNamespace(is_closed=lambda: False),
+                                                'fingerprint': 'x', 'auto': portal.auto_run}
+        return {'date': plan.date.isoformat(), 'status': 'interrupted', 'message': 'stopped'}
+    portal.fill_one = fill_one
+    monkeypatch.setattr(main, 'portal', portal)
+    assert [post().json()['status'] for _ in range(4)] == ['not_saved'] * 4

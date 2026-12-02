@@ -512,7 +512,9 @@ def test_auto_fill_invalid_draft():
     out, state = fill(client)
     assert out == [Outcome(d, 'auto_invalid') for d in PAST3]
     assert len([i for i in state['done'] if i.startswith('autofill')]) == 3
-    assert fill(client, state)[0] == []  # one notice, never repeated
+    assert fill(client, state)[0] == []  # one notice that morning
+    out, _ = fill(client, state, today=date(2026, 12, 3))  # an unfilled day is chased again the next morning
+    assert out == [Outcome(d, 'auto_invalid') for d in (date(2026, 11, 30), date(2026, 12, 1), date(2026, 12, 2))]
 
 
 def test_auto_fill_unreachable_counts_tries_and_gives_up_at_four():
@@ -627,3 +629,16 @@ def test_auto_fill_asks_again_a_day_that_had_no_draft_yesterday():
     state = {'done': ['autofill:2026-12-01:2026-11-30'], 'tries': {}}  # quiet outcome only
     fill(client, state)
     assert date(2026, 11, 30) in client.calls
+
+
+def test_failed_days_are_chased_again_on_a_later_morning():
+    client = FillClient([None])
+    state = {'done': [], 'tries': {}}
+    for _ in range(4):
+        out, _ = fill(client, state)
+    assert out == [Outcome(d, 'auto_failed') for d in PAST3]
+    assert not any(i.startswith('announced:') for i in state['done'])
+    assert fill(client, state)[0] == []  # no more tries that morning
+    client.calls.clear()
+    fill(client, state, today=date(2026, 12, 3))
+    assert client.calls  # fresh tries on the next morning
