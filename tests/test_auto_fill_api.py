@@ -318,3 +318,18 @@ def test_four_unfinished_auto_tries_are_four_not_saved_answers(env, monkeypatch)
     portal.fill_one = fill_one
     monkeypatch.setattr(main, 'portal', portal)
     assert [post().json()['status'] for _ in range(4)] == ['not_saved'] * 4
+
+
+def test_a_page_reporting_two_days_protects_both(env, monkeypatch):
+    env.store.save(good_plan())
+    seen = {}
+
+    async def fill(plans, save=False, in_use=None, **kw):
+        seen['now'] = in_use(DAY.isoformat()), in_use('2026-11-30'), in_use('2026-11-27')
+        return env.result
+    monkeypatch.setattr(main.portal, 'fill', fill)
+    monkeypatch.setattr(main, 'clock', lambda: 1000.0)
+    with TestClient(app) as client:
+        client.get(f'/health?page=1&day={DAY.isoformat()},bad,2026-11-30')
+        client.post('/fill/auto', json={'day': DAY.isoformat()}, headers=HEADERS)
+        assert seen['now'] == (True, True, False)

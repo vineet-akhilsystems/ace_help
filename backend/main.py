@@ -85,7 +85,7 @@ clock = time.monotonic
 last_activity = None  # clock() when a request other than a background poll last started or finished
 PAGE_OPEN_SECONDS = 180  # an app page counts as open this long after its last /health?page=1 poll (Chrome slows hidden tabs to ~1 poll a minute)
 last_page_poll = None  # clock() when an open app page last polled /health
-last_page_day = None  # (date, clock()) of the day the open app page last said it shows
+last_page_day = None  # ({dates}, clock()) of the days the open app page last said it shows (comma-separated `day`)
 AUDIT_FILE = RUNTIME / 'audit.jsonl'
 pending_review = None  # ISO day the daily watcher drafted and the open page should show
 
@@ -180,7 +180,8 @@ async def health(page: int = 0, day: str = ''):
     global last_page_poll, last_page_day
     if page:
         last_page_poll = clock()
-        last_page_day = (day, clock()) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', day) else None
+        days = {d for d in (part.strip() for part in day.split(',')) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', d)}
+        last_page_day = (days, clock()) if days else None
     today = today_ist()
     lo, hi = shift_window(today)
     lunch = lunch_time()
@@ -379,7 +380,7 @@ class AutoFillRequest(BaseModel):
 
 def page_shows(day: str) -> bool:
     """True when an open app page said, recently, that it is showing this date (the user may be editing it)."""
-    return bool(last_page_day and last_page_day[0] == day and clock() - last_page_day[1] < PAGE_OPEN_SECONDS)
+    return bool(last_page_day and day in last_page_day[0] and clock() - last_page_day[1] < PAGE_OPEN_SECONDS)
 
 
 def _auto_saved_before(day: date) -> bool:

@@ -12,23 +12,28 @@ export const WHATS_NEW = [
   ]},
 ];
 
-// Entries dated after the date the person last saw (none on the first run, when that date is empty).
-export function newEntries(list, seenDate) {
-  if (!seenDate) return [];
-  return list.filter(e => e.date > seenDate);
+// The marker stored as `ace-seen-whats-new`: one entry's identity (the list is newest first).
+export const entryKey = e => `${e.date} ${e.title}`;
+
+// Entries listed before the seen key (newest first, so those are the newer ones). With no stored key, or one no
+// longer in the list (an upgrade from a version that did not store it), only the latest entry.
+export function newEntries(list, seenKey) {
+  const at = seenKey ? list.findIndex(e => entryKey(e) === seenKey) : -1;
+  return at < 0 ? list.slice(0, 1) : list.slice(0, at);
 }
 
 // The update note: null when nothing changed; with newer entries their titles and a link, else today's one-line note.
-export function updateMessage(version, seenCommit, seenDate, list = WHATS_NEW) {
+export function updateMessage(version, seenCommit, seenKey, list = WHATS_NEW) {
   const note = updateNote(version, seenCommit);
   if (note === null) return null;
-  const fresh = newEntries(list, seenDate);
+  const fresh = newEntries(list, seenKey);
   if (!fresh.length) return {text: note, titles: [], hasNew: false};
   const number = version.number ? ` to version ${version.number}` : '';
   return {text: `ACE Assistant was updated${number}.`, titles: fresh.map(e => e.title), hasNew: true};
 }
 
-// The page poll URL; `day` is the date the Timesheet tab has open so auto-fill leaves that day alone.
-export function pollPath(day) {
-  return day ? `/health?page=1&day=${encodeURIComponent(day)}` : '/health?page=1';
+// The page poll URL; `days` are the dates the Timesheet tab holds, so auto-fill leaves them alone.
+export function pollPath(days) {
+  const list = [days].flat().filter(Boolean);
+  return list.length ? `/health?page=1&day=${list.map(encodeURIComponent).join(',')}` : '/health?page=1';
 }

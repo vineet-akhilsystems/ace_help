@@ -180,7 +180,7 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
 
 - **Every user-facing release adds an entry to `WHATS_NEW` in `frontend/src/whats-new.js`** (newest first, dated, plain modest
   one-sentence items, no version numbers). Settings shows the latest 5; the update note lists entries newer than
-  `ace-seen-version-date` in localStorage.
+  the `ace-seen-whats-new` key (newest entry date + title) in localStorage.
 
 ## ACE portal gotchas
 

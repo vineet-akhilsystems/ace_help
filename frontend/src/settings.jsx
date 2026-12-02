@@ -173,7 +173,7 @@ export function Settings({modeSwitch, onSaved}) {
           <span><b>Save timesheets in ACE automatically</b><br/><small>After Fill has checked every row, the app clicks Save in ACE and checks the saved rows. Off: you click Save in ACE yourself.</small></span>
         </label>
         <label className="check settings-source">
-          <input type="checkbox" checked={!!form.autoFill && !!form.autoSave} disabled={!form.autoSave || !settings.autoSave}
+          <input type="checkbox" checked={!!form.autoFill && !!form.autoSave} disabled={!form.autoSave}
             onChange={e => set({autoFill: e.target.checked})}/>
           <span><b>Fill and save my timesheet myself if it isn't done by 10:30</b><br/><small>Only past days that are still empty in ACE and already have a draft. Needs "Save timesheets in ACE automatically".</small></span>
         </label>

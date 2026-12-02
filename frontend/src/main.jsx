@@ -12,7 +12,7 @@ import {AceActivity} from './ace-activity';
 import {Welcome} from './welcome';
 import {PageHeader, Stepper, TopBar} from './layout';
 import {versionLine, visibleModes} from './settings';
-import {pollPath, updateMessage} from './whats-new';
+import {WHATS_NEW, entryKey, pollPath, updateMessage} from './whats-new';
 import './style.css';
 
 function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onOpenDay}) {
@@ -108,8 +108,8 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onOpenDay})
     return () => {active = false;};
   }, [jump]);
   useEffect(() => {setConfirmed(false);}, [plans]);
-  // Tell Root which day is open so the page poll can ask auto-fill to leave it alone.
-  useEffect(() => {onOpenDay?.(plans.length ? plans[0].date || date : '');}, [plans, date]);
+  // Tell Root which days are open so the page poll can ask auto-fill to leave it alone.
+  useEffect(() => {onOpenDay?.(plans.map(p => p.date).filter(Boolean));}, [plans]);
   // A plan belongs to the date/range it was built for. If the date changes,
   // drop the stale plan so the preview can never show a different date's tasks.
   useEffect(() => {
@@ -643,7 +643,7 @@ function Root() {
   const [settingsAt, setSettingsAt] = useState(0);
   const [setup, setSetup] = useState(null);  // {configured, hiddenTabs} from /settings
   const [updated, setUpdated] = useState(null);  // {text, titles, hasNew} after an update
-  const openDay = useRef('');  // the date the Timesheet tab has a plan open for ('' when none), sent with the page poll
+  const openDays = useRef([]);  // the dates the Timesheet tab holds plans for, sent with the page poll
   const [version, setVersion] = useState(null);  // {number, date, commit, note} from /health
   const [online, setOnline] = useState(navigator.onLine);
   // ACE and the AI helpers need the internet: say so as soon as Windows reports the connection gone.
@@ -657,13 +657,13 @@ function Root() {
   // After the app updated itself, say so once.
   useEffect(() => {
     api('/health').then(h => {
-      let seen = null, seenDate = '';
+      let seen = null, seenKey = '';
       try {
         seen = localStorage.getItem('ace-seen-version'); localStorage.setItem('ace-seen-version', h.version?.commit || '');
-        seenDate = localStorage.getItem('ace-seen-version-date') || '';
-        if (h.version?.commit) localStorage.setItem('ace-seen-version-date', new Date().toLocaleDateString('en-CA'));
+        seenKey = localStorage.getItem('ace-seen-whats-new') || '';
+        if (WHATS_NEW[0]) localStorage.setItem('ace-seen-whats-new', entryKey(WHATS_NEW[0]));
       } catch { /* private window */ }
-      setUpdated(updateMessage(h.version, seen, seenDate));
+      setUpdated(updateMessage(h.version, seen, seenKey));
       setVersion(h.version || null);
     }).catch(() => {});
   }, []);
@@ -682,7 +682,7 @@ function Root() {
     // open a second one.
     const check = async () => {
       try {
-        const h = await api(pollPath(openDay.current));
+        const h = await api(pollPath(openDays.current));
         if (!active || !h.pendingReview) return;
         reviewDay(h.pendingReview);
         await api('/review/seen', {day: h.pendingReview});
@@ -704,7 +704,7 @@ function Root() {
   const ticketsLinked = (result, back) => {setLinked({...result, at: Date.now()}); if (back) setMode('timesheet');};
   return <>
     <div hidden={mode!=='dashboard'}><Dashboard modeSwitch={modeSwitch} onFillDay={fillDay} active={mode==='dashboard'}/></div>
-    <div hidden={mode!=='timesheet'}><App onOpenDay={d => {openDay.current = d;}} modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets} settingsAt={settingsAt}/></div>
+    <div hidden={mode!=='timesheet'}><App onOpenDay={d => {openDays.current = d;}} modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='ideas'}><TicketIdeas modeSwitch={modeSwitch} onDraft={draftIdeas}/></div>
     <div hidden={mode!=='tasks'}><TaskApp modeSwitch={modeSwitch} ideaNotes={ideaNotes} ticketJob={ticketJob} onLinked={ticketsLinked} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='assign'}><TicketAssign modeSwitch={modeSwitch}/></div>
