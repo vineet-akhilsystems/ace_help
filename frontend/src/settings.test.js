@@ -30,6 +30,13 @@ describe('formFrom', () => {
   });
 });
 
+describe('autoFill', () => {
+  it('round-trips and is off unless saved on', () => {
+    expect(settingsPayload(formFrom({username: 'asha', autoFill: true})).autoFill).toBe(true);
+    expect(settingsPayload(formFrom({username: 'asha'})).autoFill).toBe(false);
+  });
+});
+
 describe('autoSave', () => {
   it('is read into the form and sent in the payload', () => {
     const form = formFrom({username: 'asha', autoSave: true});

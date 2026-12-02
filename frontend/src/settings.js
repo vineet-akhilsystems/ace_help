@@ -30,7 +30,7 @@ function clock(m) { return `${String(Math.floor(m / 60)).padStart(2, '0')}:${Str
 export function settingsPayload(form) {
   return {username: form.username.trim(), password: form.password, name: form.name.trim(),
     gitAuthor: form.gitAuthor.trim(), sources: form.sources, folders: form.folders, agent: form.agent,
-    speechKey: form.speechKey.trim(), autoSave: !!form.autoSave, start: form.start, startFromPc: !!form.startFromPc, lunch: form.lunch || 'off',
+    speechKey: form.speechKey.trim(), autoSave: !!form.autoSave, autoFill: !!form.autoFill, start: form.start, startFromPc: !!form.startFromPc, lunch: form.lunch || 'off',
     tsClient: form.tsClient.trim(), tsModule: form.tsModule.trim(), tsTaskName: form.tsTaskName,
     hiddenTabs: form.hiddenTabs || [], reminder: form.reminder !== false};
 }
@@ -38,7 +38,7 @@ export function settingsPayload(form) {
 export function formFrom(settings) {
   return {username: settings.username || '', password: '', name: settings.name || '',
     gitAuthor: settings.gitAuthor || '', folders: settings.folders || [], agent: settings.agent || '',
-    sources: (settings.sources || []).filter(s => s.on && s.available).map(s => s.id), speechKey: '', autoSave: !!settings.autoSave,
+    sources: (settings.sources || []).filter(s => s.on && s.available).map(s => s.id), speechKey: '', autoSave: !!settings.autoSave, autoFill: !!settings.autoFill,
     start: settings.start || (settings.shift === '9' ? '08:45' : '09:45'), startFromPc: !!settings.startFromPc,
     lunch: settings.lunch || 'off',
     // Your own ACE timesheet fields; the defaults are the developers' values.

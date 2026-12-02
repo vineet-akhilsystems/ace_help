@@ -3,9 +3,10 @@ import {api} from './api';
 import {LUNCH_OPTIONS, OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems, toggleFolder} from './settings';
 import {PageHeader} from './layout';
 import {AiTools} from './ai-tools';
+import {WHATS_NEW} from './whats-new';
 
 const SECTIONS = [['account', 'Your ACE account'], ['sources', 'What the app may read'], ['folders', 'Folders and drives'],
-  ['timesheet', 'Timesheet'], ['tabs', 'Tabs'], ['ai', 'AI helper'], ['more', 'More (optional)']];
+  ['timesheet', 'Timesheet'], ['tabs', 'Tabs'], ['ai', 'AI helper'], ['whatsnew', 'What\'s new'], ['more', 'More (optional)']];
 
 // The Settings tab: everything a new user sets once, kept in their own .env on this PC.
 export function Settings({modeSwitch, onSaved}) {
@@ -168,8 +169,13 @@ export function Settings({modeSwitch, onSaved}) {
             : 'Save your ACE login first, then load the client and module lists.'}</small>
         </div>}
         <label className="check settings-source">
-          <input type="checkbox" checked={!!form.autoSave} onChange={e => set({autoSave: e.target.checked})}/>
+          <input type="checkbox" checked={!!form.autoSave} onChange={e => set({autoSave: e.target.checked, ...(e.target.checked ? {} : {autoFill: false})})}/>
           <span><b>Save timesheets in ACE automatically</b><br/><small>After Fill has checked every row, the app clicks Save in ACE and checks the saved rows. Off: you click Save in ACE yourself.</small></span>
+        </label>
+        <label className="check settings-source">
+          <input type="checkbox" checked={!!form.autoFill && !!form.autoSave} disabled={!form.autoSave || !settings.autoSave}
+            onChange={e => set({autoFill: e.target.checked})}/>
+          <span><b>Fill and save my timesheet myself if it isn't done by 10:30</b><br/><small>Only past days that are still empty in ACE and already have a draft. Needs "Save timesheets in ACE automatically".</small></span>
         </label>
         <label className="check settings-source">
           <input type="checkbox" checked={form.reminder !== false} onChange={e => set({reminder: e.target.checked})}/>
@@ -189,6 +195,14 @@ export function Settings({modeSwitch, onSaved}) {
       <section id="settings-ai" className="panel dash-summary">
         <h3>AI helper</h3>
         <AiTools value={form.agent} onChange={agent => set({agent})}/>
+      </section>
+
+      <section id="settings-whatsnew" className="panel dash-summary">
+        <h3>What's new</h3>
+        {WHATS_NEW.slice(0, 5).map(e => <div key={e.date + e.title} className="whats-new-entry">
+          <b>{e.title}</b> <small>{new Date(e.date + 'T12:00:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'})}</small>
+          <ul>{e.items.map(i => <li key={i}>{i}</li>)}</ul>
+        </div>)}
       </section>
 
       <details id="settings-more" className="panel dash-summary">

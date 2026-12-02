@@ -126,7 +126,7 @@ reads them with `streamEvents` in `frontend/src/api.js`).
 (Dashboard, Timesheet `App`, Ticket ideas, Create tasks `TaskApp`, Ticket assignment `TicketAssign` in
 `ticket-assign.jsx`) so switching never loses state; cross-tab flows
 pass `{..., at: Date.now()}` props through `Root` (e.g. Timesheet "Create tickets" → `ticketJob` → Create tasks;
-saved tickets → `linked` → Timesheet rows tagged). Pure logic lives in `plan.js` / `agent.js` with vitest tests;
+saved tickets → `linked` → Timesheet rows tagged). Pure logic lives in `plan.js` / `agent.js` / `whats-new.js` with vitest tests;
 keep new logic there rather than in components.
 Every tab renders the `modeSwitch` prop first (the shared `TopBar` in `layout.jsx`: brand, tabs, Help, ACE account)
 and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `design/ace_design.pen`: spacing only
@@ -177,6 +177,10 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
 - **This repo is never the user's work.** Every scan (git commits, files, ticket ideas, agent `list_dir`/`read_file`/
   `git_*`) must go through `safe_fs.is_excluded`, which skips this folder, any copy named `ace_portal_automation`,
   and `AGENT_EXCLUDE` folders. New scanners must use it too.
+
+- **Every user-facing release adds an entry to `WHATS_NEW` in `frontend/src/whats-new.js`** (newest first, dated, plain modest
+  one-sentence items, no version numbers). Settings shows the latest 5; the update note lists entries newer than
+  `ace-seen-version-date` in localStorage.
 
 ## ACE portal gotchas
 
