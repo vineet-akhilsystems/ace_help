@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {OPTIONAL_TABS, aiChip, formFrom, settingsPayload, settingsProblems, toggleFolder, updateNote, versionLine, visibleModes} from './settings';
+import {OPTIONAL_TABS, aiChip, autoFillAllowed, formFrom, settingsPayload, settingsProblems, switchChange, toggleFolder, updateNote, versionLine, visibleModes} from './settings';
 
 describe('toggleFolder', () => {
   it('adds at the end and removes regardless of case or trailing slash', () => {
@@ -32,8 +32,21 @@ describe('formFrom', () => {
 
 describe('autoFill', () => {
   it('round-trips and is off unless saved on', () => {
-    expect(settingsPayload(formFrom({username: 'asha', autoFill: true})).autoFill).toBe(true);
-    expect(settingsPayload(formFrom({username: 'asha'})).autoFill).toBe(false);
+    expect(settingsPayload(formFrom({username: 'asha', autoFill: true, autoSave: true})).autoFill).toBe(true);
+    expect(settingsPayload(formFrom({username: 'asha', autoSave: true})).autoFill).toBe(false);
+  });
+  it('needs auto-save and the daily draft, in the saved settings and in the form', () => {
+    expect(autoFillAllowed(formFrom({username: 'asha', autoSave: true}))).toBe(true);
+    expect(autoFillAllowed(formFrom({username: 'asha', autoSave: true, reminder: false}))).toBe(false);
+    expect(autoFillAllowed(formFrom({username: 'asha', autoSave: false}))).toBe(false);
+    expect(settingsPayload(formFrom({username: 'asha', autoFill: true, autoSave: true, reminder: false})).autoFill).toBe(false);
+    expect(settingsPayload(formFrom({username: 'asha', autoFill: true})).autoFill).toBe(false);
+  });
+  it('is cleared when auto-save or the daily draft is unticked, and kept otherwise', () => {
+    expect(switchChange({reminder: false})).toEqual({reminder: false, autoFill: false});
+    expect(switchChange({autoSave: false})).toEqual({autoSave: false, autoFill: false});
+    expect(switchChange({reminder: true})).toEqual({reminder: true});
+    expect(switchChange({autoSave: true})).toEqual({autoSave: true});
   });
 });
 

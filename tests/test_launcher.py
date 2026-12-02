@@ -614,3 +614,11 @@ def test_a_day_drafted_and_saved_in_one_tick_is_not_opened_for_review(monkeypatc
     _, sent, order = fill_tick(monkeypatch, tmp_path, ON, run_outcomes=[Outcome(day, 'drafted')],
                                fill_outcomes=[Outcome(day, 'auto_saved')])
     assert len(sent) == 1 and 'drafted' not in sent[0][0] and 'filled and saved' in sent[0][0]
+
+
+def test_auto_fill_uses_the_settings_switch(monkeypatch, tmp_path):
+    """One reading of ACE_AUTO_FILL: the launcher asks app_settings, as the backend and the Settings tab do."""
+    from backend import app_settings
+    monkeypatch.setattr(app_settings, 'auto_fill_on', lambda: True)
+    calls, _, _ = fill_tick(monkeypatch, tmp_path, {'ACE_TIMESHEET_AUTOSAVE': '1'})
+    assert calls == [launcher.day_time(10, 30)]

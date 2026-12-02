@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {api} from './api';
-import {LUNCH_OPTIONS, OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems, toggleFolder} from './settings';
+import {LUNCH_OPTIONS, OPTIONAL_TABS, autoFillAllowed, formFrom, settingsPayload, settingsProblems, switchChange, toggleFolder} from './settings';
 import {PageHeader} from './layout';
 import {AiTools} from './ai-tools';
 import {WHATS_NEW} from './whats-new';
@@ -169,17 +169,17 @@ export function Settings({modeSwitch, onSaved}) {
             : 'Save your ACE login first, then load the client and module lists.'}</small>
         </div>}
         <label className="check settings-source">
-          <input type="checkbox" checked={!!form.autoSave} onChange={e => set({autoSave: e.target.checked, ...(e.target.checked ? {} : {autoFill: false})})}/>
+          <input type="checkbox" checked={!!form.autoSave} onChange={e => set(switchChange({autoSave: e.target.checked}))}/>
           <span><b>Save timesheets in ACE automatically</b><br/><small>After Fill has checked every row, the app clicks Save in ACE and checks the saved rows. Off: you click Save in ACE yourself.</small></span>
         </label>
         <label className="check settings-source">
-          <input type="checkbox" checked={!!form.autoFill && !!form.autoSave} disabled={!form.autoSave}
+          <input type="checkbox" checked={!!form.autoFill && autoFillAllowed(form)} disabled={!autoFillAllowed(form)}
             onChange={e => set({autoFill: e.target.checked})}/>
-          <span><b>Fill and save my timesheet myself if it isn't done by 10:30</b><br/><small>Only past days that are still empty in ACE and already have a draft. Needs "Save timesheets in ACE automatically".</small></span>
+          <span><b>Fill and save my timesheet myself if it isn't done by 10:30</b><br/><small>Only past days that are still empty in ACE and already have a draft. Needs "Save timesheets in ACE automatically" and "Draft my day at the end of my shift and catch up on missed days" on. Mark holidays and leave on the Dashboard so they are not filled.</small></span>
         </label>
         <label className="check settings-source">
-          <input type="checkbox" checked={form.reminder !== false} onChange={e => set({reminder: e.target.checked})}/>
-          <span><b>Draft my day at the end of my shift and catch up on missed days</b><br/><small>ACE Assistant starts when you sign in. After your shift it drafts the day with your AI helper and opens it for you to review. Nothing is saved in ACE until you press Fill.</small></span>
+          <input type="checkbox" checked={form.reminder !== false} onChange={e => set(switchChange({reminder: e.target.checked}))}/>
+          <span><b>Draft my day at the end of my shift and catch up on missed days</b><br/><small>ACE Assistant starts when you sign in. After your shift it drafts the day with your AI helper and opens it for you to review. Nothing is saved in ACE until you press Fill, unless you switch on filling by 10:30 above.</small></span>
         </label>
       </section>
 

@@ -23,9 +23,12 @@ After `run_once`, `watch_tick` calls `daily_watch.fill_overdue` when `ACE_AUTO_F
 time is at or past `ACE_AUTO_FILL_AT` (default 10:30; a bad value means 10:30). It asks `POST /fill/auto {day}` for the
 last 3 working days (oldest first). The backend re-checks ACE (only `missing`/`failed`), loads the stored draft
 (`DraftStore.load`, which applies the day rules; `has_record` tells a rule-breaking draft from none), then
-`portal.fill(save=True)`. Answers: `saved`, `filled`, `invalid`, `no_draft`, `not_empty`, `not_saved`; a busy ACE is 409
-and stops the tick. Items `autofill:<today>:<day>` share `done`/`tries`/`MAX_TRIES` with the others; outcomes
-`auto_saved`, `auto_invalid`, `auto_failed` join the tick's one notification. Tests: `tests/test_auto_fill_api.py`
+`portal.fill(save=True)`. Answers: `saved`, `filled`, `invalid`, `no_draft`, `not_empty`, `not_saved`, `in_use`; a busy
+ACE is 409 and stops the tick. `in_use` (the page reported the day via `/health?page=1&day=…`, checked before any ACE
+read, or an open tab of ours) counts no try; 60 minutes after the fill time it gives one `auto_in_use` notice per day
+per morning (`inuse:<today>:<day>`). Items `autofill:<today>:<day>` share `done`/`tries`/`MAX_TRIES` with the others;
+outcomes `auto_saved`, `auto_invalid`, `auto_failed`, `auto_in_use` join the tick's one notification. `/fill/auto` is a
+background poll (it does not keep `app_busy` true). Tests: `tests/test_auto_fill_api.py`
 (endpoint, stubbed `scanner.scan_day` / `portal.fill`), plus the auto-fill tests in `test_daily_watch.py`,
 `test_launcher.py`, `test_settings.py`.
 

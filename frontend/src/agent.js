@@ -42,3 +42,18 @@ export function reviewFromSearch(search) {
 export function reviewAction({edited, busy}) {
   return busy || Object.values(edited || {}).some(Boolean) ? 'offer' : 'load';
 }
+
+// The days the open page reports with its poll, so the morning auto-fill leaves them alone: only days the user
+// changed or is acting on (edited rows, a fill running or waiting to resume, a recording or a draft run for the days
+// in view). A plan that is only loaded, such as the morning review, is not reported, so it is still filled. Days the
+// last fill saved or found with entries, or that ACE now shows filled (`savedDays`), are done and never reported.
+export function daysInUse({plans = [], edited = {}, filling = false, recording = false, drafting = false, viewDays = [],
+  results = null, savedDays = {}}) {
+  const planned = plans.map(p => p.date).filter(Boolean);
+  const settled = new Set([
+    ...(results?.days || []).filter(d => d.status === 'saved' || d.status === 'skipped').map(d => d.date),
+    ...Object.keys(savedDays).filter(d => savedDays[d]?.status === 'filled'),
+  ]);
+  const days = [...planned.filter(d => edited[d]), ...(filling ? planned : []), ...(recording || drafting ? viewDays : [])];
+  return [...new Set(days.filter(d => d && !settled.has(d)))].sort();
+}

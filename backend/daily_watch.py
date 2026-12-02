@@ -18,6 +18,7 @@ TICK = 300
 FIRST_TICK = 60
 CATCHUP_DAYS = 3
 KEEP_DAYS = 14
+IN_USE_NOTICE_MINUTES = 60  # a day the user still has open this long after the fill time gets one notice a morning
 STATE_FILE = RUNTIME / 'daily_watch.json'
 BUSY = 'ACE is busy'  # how app_session.busy_message starts: ACE is doing another job, not a failure
 
@@ -175,7 +176,8 @@ class BackendClient:
 
 class Outcome(NamedTuple):
     day: date
-    kind: str  # 'drafted', 'no_agent', 'no_work', 'partial', 'unreadable', 'auto_saved', 'auto_invalid', 'auto_failed'
+    kind: str  # 'drafted', 'no_agent', 'no_work', 'partial', 'unreadable', 'auto_saved', 'auto_invalid', 'auto_failed',
+    # 'auto_in_use'
 
 
 QUIET = ('filled', 'leave', 'weekend', 'future')
@@ -294,6 +296,7 @@ def fill_overdue(client, now: datetime, today: date, state: dict, at: time) -> l
         return []
     done, tries = state.setdefault('done', []), state.setdefault('tries', {})
     seen = {i.rsplit(':', 1)[-1] for i in done if i.startswith('announced:')}  # told about on an earlier morning
+    late = datetime.combine(now.date(), at, tzinfo=now.tzinfo) + timedelta(minutes=IN_USE_NOTICE_MINUTES)
     outcomes: list[Outcome] = []
     for day in overdue_days(today):
         id_ = item_id('autofill', today, day)
@@ -302,7 +305,11 @@ def fill_overdue(client, now: datetime, today: date, state: dict, at: time) -> l
         status = (client.auto_fill(day) or {}).get('status')
         if status == 'busy':
             break
-        if status == 'in_use':  # the user has this day open: no try, no notice, ask again next tick
+        if status == 'in_use':  # the user is changing this day in the app: no try, ask again next tick
+            notice = item_id('inuse', today, day)
+            if now >= late and notice not in done:  # still in use an hour after the fill time: say so once a morning
+                done.append(notice)
+                outcomes.append(Outcome(day, 'auto_in_use'))
             continue
         if status in ('not_empty', 'no_draft'):
             done.append(id_)
@@ -333,6 +340,8 @@ SENTENCES = (
     ('auto_invalid', 'The draft{s} for {dates} {breaks} the day rules, so {they} {was} not filled. '
                      'Review {it} and press Fill.'),
     ('auto_failed', 'ACE Assistant could not save {dates} in ACE. Open ACE Assistant and fill {it}.'),
+    ('auto_in_use', "{dates} {is} open in ACE Assistant with your changes, so {they} {was} not filled automatically. "
+                    "Press Fill when you're done."),
 )
 SINGULAR = {'s': '', 'is': 'is', 'it': 'it', 'was': 'was', 'they': 'it', 'breaks': 'breaks'}
 PLURAL = {'s': 's', 'is': 'are', 'it': 'them', 'was': 'were', 'they': 'they', 'breaks': 'break'}

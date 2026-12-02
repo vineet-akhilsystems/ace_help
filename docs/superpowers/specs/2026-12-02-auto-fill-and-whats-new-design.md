@@ -1,4 +1,4 @@
-# Fill overdue days by 11:00, and "What's new" — design (small change)
+# Fill overdue days by 10:30, and "What's new" — design (small change)
 
 Asked for by the user on 2026-12-01/02: "it should fill yesterday ACE before 11 am morning … if the laptop is on it
 should do it" (chosen: fill **and save** without review), and "release the next version; in the settings or somewhere
@@ -25,6 +25,13 @@ commit's subject after an update.
   and fill {it}.`). Busy (409) → stop this tick, count nothing. Already filled / no draft → done quietly.
 - Item ids `autofill:<today>:<day>` in `runtime/daily_watch.json` (same done/tries/MAX_TRIES as the other items).
 - Never fills today; never touches a day with saved rows (the fill skips those anyway).
+- A day the user is working on in the app is left alone: the open page reports only days with edited rows, a fill
+  running or waiting to resume, a recording or a draft run (a plan that is only loaded, such as the morning review,
+  is not reported, so it is still filled). The backend checks this before reading ACE and answers `in_use` (no try).
+  A day still `in_use` 60 minutes after the fill time gets one notice per morning: `{dates} {is} open in ACE
+  Assistant with your changes, so {they} {was} not filled automatically. Press Fill when you're done.`
+- The switch is disabled while the daily draft ("Draft my day at the end of my shift and catch up on missed days")
+  or auto-save is off, since the fill runs in the daily draft's tick and saves through auto-save.
 
 ## What's new decisions
 - A tracked list `frontend/src/whats-new.js`: `WHATS_NEW = [{date: 'YYYY-MM-DD', title, items: [plain sentences]}]`,
@@ -43,3 +50,8 @@ commit's subject after an update.
 ## Risk
 Fills and saves without the user reading the draft. Mitigations: off by default, only already-empty past days, only
 drafts that pass the day rules, the usual verified save, a notification naming each day.
+
+Known limit: only work in this app's open page is seen. A day the user is editing in their own browser (directly in
+ACE, not in the app's ACE tab), or a day merely picked in the Timesheet tab with no plan built yet, is not detected
+and may be filled and saved from its draft at the fill time. Leave and holidays must be marked on the Dashboard to be
+skipped.

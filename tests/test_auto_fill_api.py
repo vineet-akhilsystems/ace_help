@@ -32,7 +32,10 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(main.app_settings, 'unknown_ace_field', lambda plans: None)
     fills = []
 
+    scans = []
+
     async def scan_day(day):
+        scans.append(day)
         return {'date': day.isoformat(), 'status': env.status}
 
     async def fill(plans, save=False, **kw):
@@ -42,6 +45,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(main.scanner, 'scan_day', scan_day)
     monkeypatch.setattr(main.portal, 'fill', fill)
     env.status, env.result, env.fills, env.store = 'missing', {'days': [{'status': 'saved'}], 'saved': True}, fills, store
+    env.scans = scans
     return env
 
 
@@ -147,8 +151,11 @@ def test_the_page_check_sees_a_day_on_screen(env, monkeypatch):
     monkeypatch.setattr(main, 'clock', lambda: 1000.0)
     with TestClient(app) as client:
         client.get(f'/health?page=1&day={DAY.isoformat()}')
+        assert client.post('/fill/auto', json={'day': DAY.isoformat()}, headers=HEADERS).json()['status'] == 'in_use'
+        assert env.scans == [] and 'now' not in seen  # decided before any ACE read
+        client.get('/health?page=1&day=2026-11-30')
         client.post('/fill/auto', json={'day': DAY.isoformat()}, headers=HEADERS)
-        assert seen['now'] == (True, False)
+        assert seen['now'] == (False, True)  # the lock-time check still sees the page
         monkeypatch.setattr(main, 'clock', lambda: 1000.0 + main.PAGE_OPEN_SECONDS + 1)
         client.post('/fill/auto', json={'day': DAY.isoformat()}, headers=HEADERS)
         assert seen['now'] == (False, False)  # the page has not reported the date for too long
@@ -156,6 +163,15 @@ def test_the_page_check_sees_a_day_on_screen(env, monkeypatch):
         client.get('/health?page=1')  # a poll with no day clears it
         client.post('/fill/auto', json={'day': DAY.isoformat()}, headers=HEADERS)
         assert seen['now'] == (False, False)
+
+
+def test_a_day_the_page_has_in_use_costs_no_ace_read(env, monkeypatch):
+    env.store.save(good_plan())
+    monkeypatch.setattr(main, 'clock', lambda: 1000.0)
+    with TestClient(app) as client:
+        client.get(f'/health?page=1&day={DAY.isoformat()}')
+        body = client.post('/fill/auto', json={'day': DAY.isoformat()}, headers=HEADERS).json()
+    assert body['status'] == 'in_use' and env.scans == [] and env.fills == []
 
 
 def audit_line(day, event, auto):
@@ -170,9 +186,15 @@ def test_an_unseen_auto_save_is_announced_once_more(env):
     assert post().json()['status'] == 'saved' and env.fills == []
 
 
+def test_an_unconfirmed_auto_save_that_ace_now_shows_is_announced(env):
+    env.status = 'filled'
+    main.AUDIT_FILE.write_text(audit_line(DAY, 'save_unconfirmed', True), encoding='utf-8')
+    assert post().json()['status'] == 'saved' and env.fills == []
+
+
 def test_a_save_the_user_made_is_not_announced(env):
     env.status = 'filled'
-    main.AUDIT_FILE.write_text(audit_line(DAY, 'saved', False) + audit_line(DAY, 'skipped_existing', True),
+    main.AUDIT_FILE.write_text(audit_line(DAY, 'saved', False) + audit_line(DAY, 'save_unconfirmed', False) + audit_line(DAY, 'skipped_existing', True),
                                encoding='utf-8')
     assert post().json()['status'] == 'not_empty'
 
@@ -322,14 +344,10 @@ def test_four_unfinished_auto_tries_are_four_not_saved_answers(env, monkeypatch)
 
 def test_a_page_reporting_two_days_protects_both(env, monkeypatch):
     env.store.save(good_plan())
-    seen = {}
-
-    async def fill(plans, save=False, in_use=None, **kw):
-        seen['now'] = in_use(DAY.isoformat()), in_use('2026-11-30'), in_use('2026-11-27')
-        return env.result
-    monkeypatch.setattr(main.portal, 'fill', fill)
+    env.store.save(good_plan(date(2026, 11, 28)))
     monkeypatch.setattr(main, 'clock', lambda: 1000.0)
     with TestClient(app) as client:
         client.get(f'/health?page=1&day={DAY.isoformat()},bad,2026-11-30')
-        client.post('/fill/auto', json={'day': DAY.isoformat()}, headers=HEADERS)
-        assert seen['now'] == (True, True, False)
+        answers = [client.post('/fill/auto', json={'day': d}, headers=HEADERS).json()['status']
+                   for d in (DAY.isoformat(), '2026-11-30', '2026-11-28')]
+    assert answers == ['in_use', 'in_use', 'saved'] and env.scans == [date(2026, 11, 28)]

@@ -79,13 +79,15 @@ LOCAL_ORIGIN_PATTERN = re.compile(r'^http://(localhost|127\.0\.0\.1)(:\d+)?$')
 
 QUIET_SECONDS = 900  # the app counts as in use this long after the last request (the launcher waits to update)
 # Requests an open page sends on its own every few seconds; they say nothing about the user being at work.
+# /fill/auto is the launcher's morning tick: a real fill still counts as busy through session.lock.
 BACKGROUND_POLLS = {('GET', '/health'), ('GET', '/assign/auto'), ('GET', '/status'), ('GET', '/agent/drafts'),
-                    ('POST', '/status/check-day'), ('POST', '/review'), ('POST', '/review/seen')}
+                    ('POST', '/status/check-day'), ('POST', '/review'), ('POST', '/review/seen'),
+                    ('POST', '/fill/auto')}
 clock = time.monotonic
 last_activity = None  # clock() when a request other than a background poll last started or finished
 PAGE_OPEN_SECONDS = 180  # an app page counts as open this long after its last /health?page=1 poll (Chrome slows hidden tabs to ~1 poll a minute)
 last_page_poll = None  # clock() when an open app page last polled /health
-last_page_day = None  # ({dates}, clock()) of the days the open app page last said it shows (comma-separated `day`)
+last_page_day = None  # ({dates}, clock()) of the days the open app page last said the user is working on (`day`)
 AUDIT_FILE = RUNTIME / 'audit.jsonl'
 pending_review = None  # ISO day the daily watcher drafted and the open page should show
 
@@ -379,12 +381,14 @@ class AutoFillRequest(BaseModel):
 
 
 def page_shows(day: str) -> bool:
-    """True when an open app page said, recently, that it is showing this date (the user may be editing it)."""
+    """True when an open app page said, recently, that the user changed or is acting on this date (edited rows, a
+    fill, a recording or a draft run). A plan that is only loaded, such as the morning review, is not reported."""
     return bool(last_page_day and day in last_page_day[0] and clock() - last_page_day[1] < PAGE_OPEN_SECONDS)
 
 
 def _auto_saved_before(day: date) -> bool:
-    """The audit log holds a save of this day made by the auto-fill (one the launcher may not have heard about)."""
+    """The audit log holds a save of this day made by the auto-fill (one the launcher may not have heard about),
+    including one whose re-read failed then and that ACE now shows."""
     try:
         lines = AUDIT_FILE.read_text(encoding='utf-8').splitlines()
     except OSError:
@@ -397,7 +401,7 @@ def _auto_saved_before(day: date) -> bool:
             record = json.loads(line)
         except ValueError:
             continue
-        if (record.get('event') == 'saved' and record.get('auto') is True
+        if (record.get('event') in ('saved', 'save_unconfirmed') and record.get('auto') is True
                 and (record.get('plan') or {}).get('date') == day.isoformat()):
             return True
     return False
@@ -414,6 +418,8 @@ async def fill_auto(request: AutoFillRequest):
         raise HTTPException(422, 'Auto-fill is off. Turn on "Fill and save my timesheet myself" and auto-save in Settings.')
     if day not in overdue_days(today_ist()):
         raise HTTPException(422, 'Only the last three working days before today can be filled automatically.')
+    if page_shows(day.isoformat()):  # the user is changing this day in the app: no ACE read, no fill
+        return {'status': 'in_use', 'message': f'{day:%d %b} is open in ACE Assistant with your changes.'}
     if session.lock.locked():
         raise HTTPException(409, busy_message(session))
     checked = await scanner.scan_day(day)

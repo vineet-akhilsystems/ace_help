@@ -117,6 +117,21 @@ def test_health_reports_busy(monkeypatch):
         assert health['busy'] is False and health['status'] == 'ok' and 'saveEnabled' in health
 
 
+def test_an_in_use_auto_fill_answer_leaves_the_app_idle(monkeypatch):
+    """The launcher's /fill/auto ticks are background polls: they never hold off a self-update."""
+    from datetime import date
+    main = quiet_app(monkeypatch)
+    monkeypatch.setattr(main, 'today_ist', lambda: date(2026, 12, 2))
+    monkeypatch.setattr(main, 'timesheet_autosave', lambda: True)
+    monkeypatch.setattr(main.app_settings, 'auto_fill_on', lambda: True)
+    monkeypatch.setattr(main, 'last_page_day', None)
+    with TestClient(app) as client:
+        client.get('/health?page=1&day=2026-12-01')
+        answer = client.post('/fill/auto', json={'day': '2026-12-01'}, headers=HEADERS).json()
+        assert answer['status'] == 'in_use'
+        assert client.get('/health').json()['busy'] is False
+
+
 def test_health_is_busy_while_an_ace_tab_is_open(monkeypatch):
     main = quiet_app(monkeypatch)
     with TestClient(app) as client:

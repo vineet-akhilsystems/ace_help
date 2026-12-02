@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {total, validation, tagTask, adjustLongDay, ticketlessRows, applyTicketLinks, ticketOptions} from './plan';
 import {api, streamEvents} from './api';
-import {agentPayload, mergeIncomingDraft, newDrafts, readStored, writeStored, reviewFromSearch, reviewAction} from './agent';
+import {agentPayload, daysInUse, mergeIncomingDraft, newDrafts, readStored, writeStored, reviewFromSearch, reviewAction} from './agent';
 import {TaskApp} from './tasks';
 import {Dashboard} from './dashboard';
 import {TicketIdeas} from './ticket-ideas';
@@ -15,7 +15,7 @@ import {versionLine, visibleModes} from './settings';
 import {WHATS_NEW, entryKey, pollPath, updateMessage} from './whats-new';
 import './style.css';
 
-function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onOpenDay}) {
+function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse}) {
   const [date, setDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [range, setRange] = useState(false);
@@ -108,8 +108,12 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onOpenDay})
     return () => {active = false;};
   }, [jump]);
   useEffect(() => {setConfirmed(false);}, [plans]);
-  // Tell Root which days are open so the page poll can ask auto-fill to leave it alone.
-  useEffect(() => {onOpenDay?.(plans.map(p => p.date).filter(Boolean));}, [plans]);
+  // Tell Root the days the user changed or is acting on, so the page poll asks auto-fill to leave only those alone
+  // (a plan that is only loaded, like the morning review, is still filled at 10:30).
+  useEffect(() => {
+    onDaysInUse?.(daysInUse({plans, edited, filling: String(busy || '').startsWith('Filling') || fillAttempted, recording,
+      drafting: isStreamingPlan, viewDays: range ? days : [date], results, savedDays}));
+  }, [plans, edited, busy, fillAttempted, recording, isStreamingPlan, date, toDate, range, results, savedDays]);
   // A plan belongs to the date/range it was built for. If the date changes,
   // drop the stale plan so the preview can never show a different date's tasks.
   useEffect(() => {
@@ -643,7 +647,7 @@ function Root() {
   const [settingsAt, setSettingsAt] = useState(0);
   const [setup, setSetup] = useState(null);  // {configured, hiddenTabs} from /settings
   const [updated, setUpdated] = useState(null);  // {text, titles, hasNew} after an update
-  const openDays = useRef([]);  // the dates the Timesheet tab holds plans for, sent with the page poll
+  const daysInUseRef = useRef([]);  // the dates the user changed or is acting on in Timesheet, sent with the page poll
   const [version, setVersion] = useState(null);  // {number, date, commit, note} from /health
   const [online, setOnline] = useState(navigator.onLine);
   // ACE and the AI helpers need the internet: say so as soon as Windows reports the connection gone.
@@ -682,7 +686,7 @@ function Root() {
     // open a second one.
     const check = async () => {
       try {
-        const h = await api(pollPath(openDays.current));
+        const h = await api(pollPath(daysInUseRef.current));
         if (!active || !h.pendingReview) return;
         reviewDay(h.pendingReview);
         await api('/review/seen', {day: h.pendingReview});
@@ -704,7 +708,7 @@ function Root() {
   const ticketsLinked = (result, back) => {setLinked({...result, at: Date.now()}); if (back) setMode('timesheet');};
   return <>
     <div hidden={mode!=='dashboard'}><Dashboard modeSwitch={modeSwitch} onFillDay={fillDay} active={mode==='dashboard'}/></div>
-    <div hidden={mode!=='timesheet'}><App onOpenDay={d => {openDays.current = d;}} modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets} settingsAt={settingsAt}/></div>
+    <div hidden={mode!=='timesheet'}><App onDaysInUse={d => {daysInUseRef.current = d;}} modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='ideas'}><TicketIdeas modeSwitch={modeSwitch} onDraft={draftIdeas}/></div>
     <div hidden={mode!=='tasks'}><TaskApp modeSwitch={modeSwitch} ideaNotes={ideaNotes} ticketJob={ticketJob} onLinked={ticketsLinked} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='assign'}><TicketAssign modeSwitch={modeSwitch}/></div>

@@ -149,7 +149,7 @@ export function Welcome({onDone, version = ''}) {
         </label>)}
         <label className="check settings-source">
           <input type="checkbox" checked={form.reminder !== false} onChange={e => set({reminder: e.target.checked})}/>
-          <span><b>Draft my day at the end of my shift and catch up on missed days</b><br/><small>ACE Assistant starts when you sign in. After your shift it drafts the day with your AI helper and opens it for you to review. Nothing is saved in ACE until you press Fill.</small></span>
+          <span><b>Draft my day at the end of my shift and catch up on missed days</b><br/><small>ACE Assistant starts when you sign in. After your shift it drafts the day with your AI helper and opens it for you to review. Nothing is saved in ACE until you press Fill or switch on filling by 10:30 in Settings.</small></span>
         </label>
         <div className="welcome-actions">
           <button className="ghost" disabled={!!busy} onClick={() => setStep(2)}>Back</button>

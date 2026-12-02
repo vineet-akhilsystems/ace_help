@@ -642,3 +642,28 @@ def test_failed_days_are_chased_again_on_a_later_morning():
     client.calls.clear()
     fill(client, state, today=date(2026, 12, 3))
     assert client.calls  # fresh tries on the next morning
+
+
+def test_a_day_still_in_use_an_hour_after_the_fill_time_is_announced_once_per_morning():
+    client = FillClient(['in_use'])
+    out, state = fill(client, hh=11, mm=29)
+    assert out == [] and state['tries'] == {}  # within the hour: no notice yet
+    out, state = fill(client, state, hh=11, mm=30)
+    assert out == [Outcome(d, 'auto_in_use') for d in PAST3]
+    assert state['tries'] == {} and not any(i.startswith('autofill') for i in state['done'])  # still asked again
+    calls = len(client.calls)
+    assert fill(client, state, hh=12, mm=0)[0] == [] and len(client.calls) == calls + 3  # asked, not announced again
+    client = FillClient(['in_use'])
+    out, _ = fill(client, state, hh=11, mm=30, today=date(2026, 12, 3))  # the next morning: told again
+    assert Outcome(date(2026, 12, 2), 'auto_in_use') in out
+
+
+def test_in_use_messages_singular_and_plural():
+    d1, d2 = date(2026, 12, 1), date(2026, 12, 2)
+    assert message([Outcome(d1, 'auto_in_use')]) == (
+        "Tue 01 Dec is open in ACE Assistant with your changes, so it was not filled automatically. "
+        "Press Fill when you're done.")
+    assert message([Outcome(d1, 'auto_in_use'), Outcome(d2, 'auto_in_use')]) == (
+        "Tue 01 Dec and Wed 02 Dec are open in ACE Assistant with your changes, so they were not filled "
+        "automatically. Press Fill when you're done.")
+    assert review_day([Outcome(d1, 'auto_in_use')]) is None  # the day is already open on screen

@@ -26,11 +26,21 @@ export function settingsProblems(form, passwordSaved) {
 export const LUNCH_OPTIONS = ['off', ...Array.from({length: 9}, (_, i) => clock(720 + i * 15))];
 function clock(m) { return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; }
 
+// Filling by 10:30 runs in the daily draft's morning check and saves through auto-save, so it needs both on.
+export function autoFillAllowed(form) {
+  return !!form.autoSave && form.reminder !== false;
+}
+
+// A change to a timesheet switch; unticking auto-save or the daily draft also unticks filling by 10:30.
+export function switchChange(change) {
+  return change.autoSave === false || change.reminder === false ? {...change, autoFill: false} : change;
+}
+
 // The settings sent to POST /settings from what the server returned plus the user's edits.
 export function settingsPayload(form) {
   return {username: form.username.trim(), password: form.password, name: form.name.trim(),
     gitAuthor: form.gitAuthor.trim(), sources: form.sources, folders: form.folders, agent: form.agent,
-    speechKey: form.speechKey.trim(), autoSave: !!form.autoSave, autoFill: !!form.autoFill, start: form.start, startFromPc: !!form.startFromPc, lunch: form.lunch || 'off',
+    speechKey: form.speechKey.trim(), autoSave: !!form.autoSave, autoFill: !!form.autoFill && autoFillAllowed(form), start: form.start, startFromPc: !!form.startFromPc, lunch: form.lunch || 'off',
     tsClient: form.tsClient.trim(), tsModule: form.tsModule.trim(), tsTaskName: form.tsTaskName,
     hiddenTabs: form.hiddenTabs || [], reminder: form.reminder !== false};
 }

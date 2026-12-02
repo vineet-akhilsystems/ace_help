@@ -140,7 +140,8 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   launcher watcher (`daily_watch.fill_overdue`, from `ACE_AUTO_FILL_AT`, default 10:30) asks `POST /fill/auto` for each of
   the last 3 working days before today. The backend fills and saves only a day still `missing`/`failed` in ACE that has a
   stored draft passing the day rules (the usual verified fill and audit log), never today, and the user gets one
-  notification naming each day.
+  notification naming each day. A day the user is changing in the app (the page's poll reports it: `daysInUse` in
+  `agent.js`) is left alone (`in_use`); a merely loaded plan, such as the morning review, is still filled.
 - **ACE tickets are saved only** for drafts the user reviewed, ticked, and sent with "Create selected in ACE"
   (`/tasks/create`); "Fill only" (`/tasks/fill`) never saves. Every fill/save is appended to `runtime/audit.jsonl`.
   Exception, asked for by the user on 2026-11-25: Timesheet → "Create & save tickets" saves the drafts for untagged

@@ -229,8 +229,8 @@ def auto_fill_at() -> day_time:
 
 
 def auto_fill_wanted() -> bool:
-    on = setting('ACE_AUTO_FILL').strip().lower() in ('1', 'true', 'yes', 'on')
-    return on and timesheet_autosave()  # a fill nobody saves would only leave rows open in an ACE tab
+    from backend import app_settings  # here, not at the top: the launcher starts before the splash installs packages
+    return app_settings.auto_fill_on() and timesheet_autosave()  # a fill nobody saves would only leave rows open in an ACE tab
 
 
 def log_watch(text: str) -> None:

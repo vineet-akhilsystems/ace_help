@@ -32,7 +32,7 @@ export function updateMessage(version, seenCommit, seenKey, list = WHATS_NEW) {
   return {text: `ACE Assistant was updated${number}.`, titles: fresh.map(e => e.title), hasNew: true};
 }
 
-// The page poll URL; `days` are the dates the Timesheet tab holds, so auto-fill leaves them alone.
+// The page poll URL; `days` are the dates the user changed or is acting on (daysInUse), so auto-fill leaves them alone.
 export function pollPath(days) {
   const list = [days].flat().filter(Boolean);
   return list.length ? `/health?page=1&day=${list.map(encodeURIComponent).join(',')}` : '/health?page=1';
