@@ -37,9 +37,10 @@ commit's subject after an update.
 - A tracked list `frontend/src/whats-new.js`: `WHATS_NEW = [{date: 'YYYY-MM-DD', title, items: [plain sentences]}]`,
   newest first. Every user-facing release adds an entry (rule added to CLAUDE.md).
 - Settings gets a **What's new** section: the latest 5 entries (date, title, bullets).
-- The existing "ACE Assistant was updated" note shows the titles of entries dated after the version the person last
-  saw (`ace-seen-version-date` in localStorage, next to `ace-seen-version`) and a "See what's new" link that opens
-  Settings; with no newer entry it keeps today's one-line note.
+- The existing "ACE Assistant was updated" note shows the titles of entries listed before the newest entry the person
+  last saw (`ace-seen-whats-new` in localStorage = that entry's date and title, next to `ace-seen-version`; an update
+  with no stored key shows the latest entry) and a "See what's new" link that opens Settings; with no newer entry it
+  keeps today's one-line note.
 - Release: merge `feat/daily-auto-draft` into `main` and push; the version number (1.<commits>) goes up by itself.
 
 ## Approaches
