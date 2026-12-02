@@ -17,11 +17,24 @@ calls `POST /review` (the page reads `pendingReview`), otherwise it opens `/?rev
 presses Fill. `daily_wanted()` (login saved and `ACE_REMINDER` on) also decides whether `backend/autostart.py` keeps
 the sign-in entry, which runs `ace_assistant.pyw --background` (no browser). State: `runtime/daily_watch.json`.
 
+## Auto-fill (opt-in, `ACE_AUTO_FILL`)
+
+After `run_once`, `watch_tick` calls `daily_watch.fill_overdue` when `ACE_AUTO_FILL` and auto-save are both on and the
+time is at or past `ACE_AUTO_FILL_AT` (default 10:30; a bad value means 10:30). It asks `POST /fill/auto {day}` for the
+last 3 working days (oldest first). The backend re-checks ACE (only `missing`/`failed`), loads the stored draft
+(`DraftStore.load`, which applies the day rules; `has_record` tells a rule-breaking draft from none), then
+`portal.fill(save=True)`. Answers: `saved`, `filled`, `invalid`, `no_draft`, `not_empty`, `not_saved`; a busy ACE is 409
+and stops the tick. Items `autofill:<today>:<day>` share `done`/`tries`/`MAX_TRIES` with the others; outcomes
+`auto_saved`, `auto_invalid`, `auto_failed` join the tick's one notification. Tests: `tests/test_auto_fill_api.py`
+(endpoint, stubbed `scanner.scan_day` / `portal.fill`), plus the auto-fill tests in `test_daily_watch.py`,
+`test_launcher.py`, `test_settings.py`.
+
 ## Unit tests (repo root, one file at a time)
 
 | File | Covers |
 |---|---|
-| `tests/test_daily_watch.py` | due items, state, run_once, message |
+| `tests/test_daily_watch.py` | due items, state, run_once, fill_overdue, message |
+| `tests/test_auto_fill_api.py` | `POST /fill/auto` |
 | `tests/test_notify_autostart.py` | notifications, Run key / plist / .desktop (stubbed) |
 | `tests/test_review_api.py` | `/review`, `/review/seen`, `/health` fields |
 | `tests/test_launcher.py` | `watch_tick`, `watch_daily`, `--background` |

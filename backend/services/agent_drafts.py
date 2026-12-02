@@ -83,6 +83,13 @@ class DraftStore:
                 for r in self._records()]
         return sorted(rows, key=lambda r: r['createdAt'], reverse=True)
 
+    def has_record(self, day: date) -> bool:
+        """A draft file exists for the day, even one load() rejects (it breaks today's day rules)."""
+        try:
+            return 'plan' in json.loads((self.folder / f'{day.isoformat()}.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError, TypeError):
+            return False
+
     def load(self, day: date) -> DayPlan | None:
         try:
             record = json.loads((self.folder / f'{day.isoformat()}.json').read_text(encoding='utf-8'))

@@ -89,7 +89,7 @@ reads them with `streamEvents` in `frontend/src/api.js`).
   `AGENT_CONTEXT_SOURCES` (`none` when all are off), `AGENT_SCAN_ROOT`, `AGENT_DEFAULT`, Sarvam key, the start time (`ACE_START`), start from the PC switch-on time (`ACE_START_FROM_PC`) and the lunch
   break (`ACE_LUNCH`, `off` or 12:00–14:00 in 15-minute steps), written to `.env`
   with `save_setting` (values quoted so passwords survive; `.env` is read with `interpolate=False`). Secrets are
-  write-only. Also `ACE_HIDDEN_TABS` (ideas/tasks/assign a person does not use) and `ACE_REMINDER` (the daily
+  write-only. Also `ACE_HIDDEN_TABS` (ideas/tasks/assign a person does not use), `ACE_AUTO_FILL` / `ACE_AUTO_FILL_AT` (fill and save overdue days from their draft; the time is `.env` only) and `ACE_REMINDER` (the daily
   watcher and start at sign-in; default on). Until a login and name are saved the frontend shows the three-step
   `welcome.jsx` instead of the tabs; `POST /settings/test-login` signs in once in a throwaway hidden browser.
   Without an AI helper, `POST /plan/notes` (`planner.notes_to_items`) turns notes into rows, one per line.
@@ -135,6 +135,12 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
 ## Rules that must hold
 
 - **Timesheets are saved by the app only when the user turns on `ACE_TIMESHEET_AUTOSAVE`** (Settings → Save timesheets in ACE automatically; asked for by the user on 2026-11-28). It saves a day only after every filled row was verified and ACE's zero-length rows were removed, then re-reads the date to confirm; otherwise the user saves each day in ACE.
+  Exception, asked for by the user on 2026-12-01/02 ("it should fill yesterday ACE before 11 am morning … if the laptop
+  is on it should do it", fill and save without review): with `ACE_AUTO_FILL` on (default off) **and** auto-save on, the
+  launcher watcher (`daily_watch.fill_overdue`, from `ACE_AUTO_FILL_AT`, default 10:30) asks `POST /fill/auto` for each of
+  the last 3 working days before today. The backend fills and saves only a day still `missing`/`failed` in ACE that has a
+  stored draft passing the day rules (the usual verified fill and audit log), never today, and the user gets one
+  notification naming each day.
 - **ACE tickets are saved only** for drafts the user reviewed, ticked, and sent with "Create selected in ACE"
   (`/tasks/create`); "Fill only" (`/tasks/fill`) never saves. Every fill/save is appended to `runtime/audit.jsonl`.
   Exception, asked for by the user on 2026-11-25: Timesheet → "Create & save tickets" saves the drafts for untagged

@@ -61,6 +61,7 @@ class SettingsUpdate(StrictModel):
     # Tabs a person does not use (HR rarely needs ticket tools); omitted: the saved choice stays.
     hiddenTabs: list[Literal['ideas', 'tasks', 'assign']] | None = None
     reminder: bool | None = None  # daily draft: draft unfilled days near the shift end, start at sign-in
+    autoFill: bool | None = None  # fill and save past empty days from their draft by 10:30; omitted: unchanged
 
     @field_validator('start')
     @classmethod
@@ -121,6 +122,11 @@ def hidden_tabs() -> list[str]:
 def reminder_on() -> bool:
     """The daily draft: near the end of the shift the app drafts an unfilled day and says so; on unless switched off."""
     return setting('ACE_REMINDER', '1').strip().lower() not in ('0', 'false', 'no', 'off')
+
+
+def auto_fill_on() -> bool:
+    """Fills and saves past empty days from their draft (needs auto-save); off unless the user switched it on."""
+    return setting('ACE_AUTO_FILL').strip().lower() in ('1', 'true', 'yes', 'on')
 
 
 def drives() -> list[str]:
@@ -197,6 +203,7 @@ def read_settings() -> dict:
         'speechKeySaved': bool(setting('SARVAM_API_KEY')),
         'hiddenTabs': hidden_tabs(),
         'reminder': reminder_on(),
+        'autoFill': auto_fill_on(),
         'configured': bool(username and setting('ACE_PASSWORD', legacy='PASSWORD') and name),
     }
 
@@ -260,6 +267,8 @@ def save_settings(update: SettingsUpdate, save=save_setting) -> dict:
         save('ACE_HIDDEN_TABS', ','.join(dict.fromkeys(update.hiddenTabs)))
     if update.reminder is not None:
         save('ACE_REMINDER', '1' if update.reminder else '0')
+    if update.autoFill is not None:
+        save('ACE_AUTO_FILL', '1' if update.autoFill else '0')
     if update.reminder is False:  # no daily draft: stop starting at sign-in now, not at the watcher's next tick
         try:
             autostart.sync(False)

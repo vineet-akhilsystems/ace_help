@@ -455,3 +455,143 @@ def test_odd_stream_lines_are_skipped(monkeypatch):
     assert BackendClient('http://x').draft('claude', TODAY) == {'type': 'result', 'plans': [1]}
     monkeypatch.setattr(urllib.request, 'urlopen', lambda req, timeout=None: FakeResponse(b'data: []\n\n'))
     assert BackendClient('http://x').draft('claude', TODAY) is None
+
+
+# ---- auto-fill: filling overdue days from their draft ----
+
+class FillClient:
+    """auto_fill answers one status per call (the last repeats); a None answer is an unreachable backend."""
+
+    def __init__(self, answers):
+        self.answers, self.calls = list(answers), []
+
+    def auto_fill(self, day):
+        self.calls.append(day)
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        return None if answer is None else {'status': answer, 'message': ''}
+
+
+AT = time(10, 30)
+WED = date(2026, 12, 2)
+PAST3 = [date(2026, 11, 28), date(2026, 11, 30), date(2026, 12, 1)]  # Sat, Mon, Tue (Sunday skipped)
+
+
+def fill(client, state=None, hh=10, mm=30, today=WED):
+    state = {'done': [], 'tries': {}} if state is None else state
+    return daily_watch.fill_overdue(client, at(today, hh, mm), today, state, AT), state
+
+
+def test_auto_fill_waits_for_the_fill_time():
+    client = FillClient(['saved'])
+    out, state = fill(client, hh=10, mm=29)
+    assert out == [] and client.calls == [] and state['done'] == []
+
+
+def test_auto_fill_fills_oldest_first_at_the_fill_time():
+    client = FillClient(['saved'])
+    out, state = fill(client)
+    assert client.calls == PAST3
+    assert out == [Outcome(d, 'auto_saved') for d in PAST3]
+    assert state['done'] == [f'autofill:2026-12-02:{d.isoformat()}' for d in PAST3]
+    assert fill(client, state)[0] == [] and len(client.calls) == 3  # done days are not asked again
+
+
+def test_auto_fill_skips_filled_day():
+    client = FillClient(['not_empty'])
+    out, state = fill(client)
+    assert out == [] and len(state['done']) == 3
+
+
+def test_auto_fill_no_draft_is_quiet_and_done():
+    out, state = fill(FillClient(['no_draft']))
+    assert out == [] and len(state['done']) == 3
+
+
+def test_auto_fill_invalid_draft():
+    client = FillClient(['invalid'])
+    out, state = fill(client)
+    assert out == [Outcome(d, 'auto_invalid') for d in PAST3]
+    assert len(state['done']) == 3
+    assert fill(client, state)[0] == []  # one notice, never repeated
+
+
+def test_auto_fill_unreachable_counts_tries_and_gives_up_at_four():
+    client = FillClient([None])
+    state = {'done': [], 'tries': {}}
+    for _ in range(3):
+        assert fill(client, state)[0] == []
+    day_id = 'autofill:2026-12-02:2026-11-28'
+    assert state['tries'][day_id] == 3 and day_id not in state['done']
+    out, _ = fill(client, state)
+    assert out == [Outcome(d, 'auto_failed') for d in PAST3]
+    assert day_id in state['done'] and fill(client, state)[0] == []
+
+
+def test_auto_fill_not_saved_counts_a_try_like_unreachable():
+    client = FillClient(['not_saved'])
+    state = {'done': [], 'tries': {}}
+    for _ in range(3):
+        fill(client, state)
+    assert fill(client, state)[0] == [Outcome(d, 'auto_failed') for d in PAST3]
+
+
+def test_auto_fill_busy_stops_without_a_try():
+    client = FillClient(['busy'])
+    out, state = fill(client)
+    assert out == [] and client.calls == PAST3[:1] and state == {'done': [], 'tries': {}}
+
+
+def test_auto_fill_skips_days_marked_done_and_never_fills_today():
+    client = FillClient(['saved'])
+    state = {'done': ['autofill:2026-12-02:2026-11-28'], 'tries': {}}
+    out, _ = fill(client, state)
+    assert client.calls == PAST3[1:] and WED not in client.calls and len(out) == 2
+
+
+def test_auto_fill_messages_singular_and_plural():
+    d1, d2 = date(2026, 12, 1), date(2026, 12, 2)
+    assert message([Outcome(d1, 'auto_saved')]) == (
+        'Your ACE timesheet for Tue 01 Dec was filled and saved from the draft. You can change it in ACE.')
+    assert message([Outcome(d1, 'auto_saved'), Outcome(d2, 'auto_saved')]) == (
+        'Your ACE timesheets for Tue 01 Dec and Wed 02 Dec were filled and saved from the draft. '
+        'You can change them in ACE.')
+    assert message([Outcome(d1, 'auto_invalid')]) == (
+        'The draft for Tue 01 Dec breaks the day rules, so it was not filled. Review it and press Fill.')
+    assert message([Outcome(d1, 'auto_invalid'), Outcome(d2, 'auto_invalid')]) == (
+        'The drafts for Tue 01 Dec and Wed 02 Dec break the day rules, so they were not filled. '
+        'Review them and press Fill.')
+    assert message([Outcome(d1, 'auto_failed')]) == (
+        'ACE Assistant could not save Tue 01 Dec in ACE. Open ACE Assistant and fill it.')
+    assert message([Outcome(d1, 'auto_failed'), Outcome(d2, 'auto_failed')]) == (
+        'ACE Assistant could not save Tue 01 Dec and Wed 02 Dec in ACE. Open ACE Assistant and fill them.')
+
+
+def test_review_day_includes_auto_invalid_only_of_the_new_kinds():
+    d1, d2 = date(2026, 12, 1), date(2026, 12, 2)
+    assert review_day([Outcome(d2, 'auto_invalid'), Outcome(d1, 'auto_invalid')]) == d1
+    assert review_day([Outcome(d1, 'auto_saved'), Outcome(d1, 'auto_failed')]) is None
+
+
+def test_auto_fill_client_posts_the_day_and_reads_busy(monkeypatch):
+    seen = {}
+
+    def ok(req, timeout=None):
+        seen['url'], seen['body'], seen['header'] = req.full_url, json.loads(req.data), req.get_header('X-ace-client')
+        return FakeResponse(json.dumps({'status': 'saved', 'message': 'x'}).encode())
+    monkeypatch.setattr(urllib.request, 'urlopen', ok)
+    client = BackendClient('http://x')
+    assert client.auto_fill(TODAY) == {'status': 'saved', 'message': 'x'}
+    assert seen == {'url': 'http://x/fill/auto', 'body': {'day': '2026-12-01'}, 'header': '1'}
+
+    def fail(error):
+        def urlopen(req, timeout=None):
+            raise error
+        monkeypatch.setattr(urllib.request, 'urlopen', urlopen)
+    fail(http_error(409, 'ACE is busy. Try again when it finishes.'))
+    assert client.auto_fill(TODAY) == {'status': 'busy'}
+    fail(http_error(409, 'ACE did not accept the user name or password.'))
+    assert client.auto_fill(TODAY) is None
+    fail(http_error(422, 'Only past days.'))
+    assert client.auto_fill(TODAY) is None
+    fail(OSError('down'))
+    assert client.auto_fill(TODAY) is None

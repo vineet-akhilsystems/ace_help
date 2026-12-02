@@ -113,11 +113,10 @@ class BackendClient:
         except (OSError, ValueError):
             return None
 
-    def check_day(self, day: date) -> dict | None:
-        """The day's status, {'status': 'busy'} while ACE does another job, or None when it could not be read."""
+    def _json_or_busy(self, path: str, body: dict, timeout: float):
+        """The JSON answer, {'status': 'busy'} when ACE is doing another job (409 'ACE is busy…'), else None."""
         try:
-            with urllib.request.urlopen(self._request('/status/check-day', {'day': day.isoformat()}),
-                                        timeout=180) as resp:
+            with urllib.request.urlopen(self._request(path, body), timeout=timeout) as resp:
                 return json.loads(resp.read().decode('utf-8'))
         except urllib.error.HTTPError as exc:
             if exc.code != 409:
@@ -129,6 +128,14 @@ class BackendClient:
             return {'status': 'busy'} if str(detail).startswith(BUSY) else None
         except (OSError, ValueError):
             return None
+
+    def check_day(self, day: date) -> dict | None:
+        """The day's status, {'status': 'busy'} while ACE does another job, or None when it could not be read."""
+        return self._json_or_busy('/status/check-day', {'day': day.isoformat()}, 180)
+
+    def auto_fill(self, day: date) -> dict | None:
+        """Asks the backend to fill and save a past empty day from its draft; busy and None as for check_day."""
+        return self._json_or_busy('/fill/auto', {'day': day.isoformat()}, 900)
 
     def drafts(self) -> list[dict] | None:
         return self._json('/agent/drafts', None, 30)
@@ -168,7 +175,7 @@ class BackendClient:
 
 class Outcome(NamedTuple):
     day: date
-    kind: str  # 'drafted', 'no_agent', 'no_work', 'partial', 'unreadable'
+    kind: str  # 'drafted', 'no_agent', 'no_work', 'partial', 'unreadable', 'auto_saved', 'auto_invalid', 'auto_failed'
 
 
 QUIET = ('filled', 'leave', 'weekend', 'future')
@@ -261,6 +268,41 @@ def run_once(client, now: datetime, today: date, start: str, state: dict, prefer
     return outcomes
 
 
+def fill_overdue(client, now: datetime, today: date, state: dict, at: time) -> list[Outcome]:
+    """From `at` on, fill and save the last working days before today that are still empty in ACE, from their draft.
+
+    The backend does the check, the validation and the fill; this only decides which days to ask for and counts
+    tries (4, then 'auto_failed'). Updates `state` (the caller saves it). Busy ACE: stop, count nothing.
+    """
+    if now.time() < at:
+        return []
+    days, day = [], today
+    while len(days) < CATCHUP_DAYS:
+        day -= timedelta(days=1)
+        if app_rules.is_working_day(day):
+            days.append(day)
+    done, tries = state.setdefault('done', []), state.setdefault('tries', {})
+    outcomes: list[Outcome] = []
+    for day in reversed(days):
+        id_ = item_id('autofill', today, day)
+        if id_ in done or tries.get(id_, 0) >= MAX_TRIES:
+            continue
+        status = (client.auto_fill(day) or {}).get('status')
+        if status == 'busy':
+            break
+        if status in ('not_empty', 'no_draft'):
+            done.append(id_)
+        elif status in ('saved', 'invalid'):
+            done.append(id_)
+            outcomes.append(Outcome(day, 'auto_saved' if status == 'saved' else 'auto_invalid'))
+        else:  # unreachable, not saved, or an answer this version does not know: try again later
+            tries[id_] = tries.get(id_, 0) + 1
+            if tries[id_] >= MAX_TRIES:
+                done.append(id_)
+                outcomes.append(Outcome(day, 'auto_failed'))
+    return outcomes
+
+
 SENTENCES = (
     ('drafted', 'Your ACE timesheet{s} for {dates} {is} drafted. Review {it} and press Fill.'),
     ('no_agent', "{dates} {is}n't filled in ACE. Open ACE Assistant and type or speak your day{s}."),
@@ -269,8 +311,14 @@ SENTENCES = (
     ('partial', '{dates} {is} only partly filled in ACE. Finish {it} in ACE.'),
     ('unreadable', 'ACE Assistant could not check {dates} in ACE (sign-in or network). '
                    'Open ACE Assistant to check {it}.'),
+    ('auto_saved', 'Your ACE timesheet{s} for {dates} {was} filled and saved from the draft. '
+                   'You can change {it} in ACE.'),
+    ('auto_invalid', 'The draft{s} for {dates} {breaks} the day rules, so {they} {was} not filled. '
+                     'Review {it} and press Fill.'),
+    ('auto_failed', 'ACE Assistant could not save {dates} in ACE. Open ACE Assistant and fill {it}.'),
 )
-SINGULAR, PLURAL = {'s': '', 'is': 'is', 'it': 'it'}, {'s': 's', 'is': 'are', 'it': 'them'}
+SINGULAR = {'s': '', 'is': 'is', 'it': 'it', 'was': 'was', 'they': 'it', 'breaks': 'breaks'}
+PLURAL = {'s': 's', 'is': 'are', 'it': 'them', 'was': 'were', 'they': 'they', 'breaks': 'break'}
 
 
 def _join(names: list[str]) -> str:
@@ -288,5 +336,5 @@ def message(outcomes: list[Outcome]) -> str | None:
 
 
 def review_day(outcomes: list[Outcome]) -> date | None:
-    days = [o.day for o in outcomes if o.kind in ('drafted', 'no_agent', 'no_work')]
+    days = [o.day for o in outcomes if o.kind in ('drafted', 'no_agent', 'no_work', 'auto_invalid')]
     return min(days) if days else None

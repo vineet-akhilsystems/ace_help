@@ -19,14 +19,14 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from datetime import datetime
+from datetime import datetime, time as day_time
 from pathlib import Path
 
 from backend import autostart, notify
 from backend.app_rules import clock, day_start, lunch_time, record_day_start, today_ist
-from backend.config import NO_WINDOW, ROOT, RUNTIME, setting
-from backend.daily_watch import (FIRST_TICK, STATE_FILE, TICK, BackendClient, load_state, message, review_day,
-                                 run_once, save_state)
+from backend.config import NO_WINDOW, ROOT, RUNTIME, setting, timesheet_autosave
+from backend.daily_watch import (FIRST_TICK, STATE_FILE, TICK, BackendClient, fill_overdue, load_state, message,
+                                 review_day, run_once, save_state)
 
 HOST = '127.0.0.1'
 ICON = ROOT / 'assets' / 'ace.ico'
@@ -221,6 +221,18 @@ def daily_wanted() -> bool:
     return bool(signed_in) and setting('ACE_REMINDER', '1').strip().lower() not in ('0', 'false', 'no', 'off')
 
 
+def auto_fill_at() -> day_time:
+    try:
+        return day_time.fromisoformat(setting('ACE_AUTO_FILL_AT', '10:30').strip())
+    except ValueError:
+        return day_time(10, 30)
+
+
+def auto_fill_wanted() -> bool:
+    on = setting('ACE_AUTO_FILL').strip().lower() in ('1', 'true', 'yes', 'on')
+    return on and timesheet_autosave()  # a fill nobody saves would only leave rows open in an ACE tab
+
+
 def log_watch(text: str) -> None:
     print(f'{datetime.now():%Y-%m-%d %H:%M:%S} [daily-watch] {text}', flush=True)
 
@@ -241,10 +253,16 @@ def watch_tick(url: str, icon_holder: dict, now, client, open_url, send) -> None
         return
     today = today_ist()
     state = load_state(STATE_FILE)
+    outcomes = []
     try:
         outcomes = run_once(client, now(), today, clock(day_start(today)), state,
                             setting('AGENT_DEFAULT', 'antigravity'), setting('ACE_DAILY_WATCH_AT'),
                             lunch_time() is not None)
+        if auto_fill_wanted():
+            try:
+                outcomes += fill_overdue(client, now(), today, state, auto_fill_at())
+            except Exception as exc:  # the drafted days are still reported
+                log_watch(f'auto-fill failed: {exc!r}')
     finally:  # keep the tries and done days counted before a failure
         save_state(STATE_FILE, state, today)
     if not outcomes:

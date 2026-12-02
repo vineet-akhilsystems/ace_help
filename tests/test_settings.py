@@ -322,3 +322,16 @@ def test_old_page_keeps_start_and_lunch(env, tmp_path):
     assert saved['ACE_SHIFT'] == '9'
     assert not {'ACE_START', 'ACE_START_FROM_PC', 'ACE_LUNCH'} & set(saved)
     assert app_settings.read_settings()['shift'] in ('9', '10')
+
+
+def test_auto_fill_is_saved_only_when_sent_and_read_back(env, tmp_path):
+    saved = {}
+    app_settings.save_settings(update(tmp_path), save=lambda k, v: saved.update({k: v}))
+    assert 'ACE_AUTO_FILL' not in saved
+    app_settings.save_settings(update(tmp_path, autoFill=True), save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_AUTO_FILL'] == '1'
+    app_settings.save_settings(update(tmp_path, autoFill=False), save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_AUTO_FILL'] == '0'
+    assert app_settings.read_settings()['autoFill'] is False  # default off
+    env['ACE_AUTO_FILL'] = '1'
+    assert app_settings.read_settings()['autoFill'] is True

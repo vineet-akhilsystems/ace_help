@@ -369,6 +369,41 @@ async def fill(plans: DayPlan | list[DayPlan], save: bool = False):
     return await portal.fill(items, save=save and timesheet_autosave())
 
 
+class AutoFillRequest(BaseModel):
+    day: date
+
+
+@app.post('/fill/auto')
+async def fill_auto(request: AutoFillRequest):
+    """The launcher's morning fill: one past day that is still empty in ACE is filled from its stored draft and saved.
+
+    The checks happen here, in one place: the day, ACE (only missing or failed days), the draft and the day rules.
+    Saves only when the user turned on "Save timesheets in ACE automatically"."""
+    day = request.day
+    if not is_working_day(day) or day >= today_ist():
+        raise HTTPException(422, 'Only past working days can be filled automatically.')
+    if session.lock.locked():
+        raise HTTPException(409, busy_message(session))
+    checked = await scanner.scan_day(day)
+    if checked.get('status') not in ('missing', 'failed'):
+        return {'status': 'not_empty', 'message': f'{day:%d %b} is not empty in ACE, so it was left alone.'}
+    plan = agent_drafts.store.load(day)  # loads through DayPlan, which applies the day rules
+    if plan is None:
+        if agent_drafts.store.has_record(day):
+            return {'status': 'invalid', 'message': f'The draft for {day:%d %b} breaks the day rules.'}
+        return {'status': 'no_draft', 'message': f'There is no draft for {day:%d %b}.'}
+    problem = app_settings.unknown_ace_field([plan])
+    if problem:
+        return {'status': 'invalid', 'message': problem}
+    result = await portal.fill([plan], save=timesheet_autosave())
+    filled = (result.get('days') or [{}])[0]
+    if result.get('saved'):
+        return {'status': 'saved', 'message': f'{day:%d %b} was filled and saved from the draft.'}
+    if filled.get('status') == 'filled':
+        return {'status': 'filled', 'message': filled.get('message') or f'{day:%d %b} was filled, not saved.'}
+    return {'status': 'not_saved', 'message': filled.get('message') or f'{day:%d %b} could not be saved.'}
+
+
 def task_options(form):
     return {'options': option_texts(form), 'employees': form.get('employees', []), 'assignee': creator.assignee,
             'loadedAt': form.get('loadedAt'), 'ownWork': {'client': ts_client(), 'module': ts_module()}}

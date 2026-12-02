@@ -523,3 +523,85 @@ def test_watch_tick_records_the_day_start_even_when_the_draft_is_off(monkeypatch
     monkeypatch.setattr(launcher, 'run_once', lambda *a: calls.append('run_once'))
     launcher.watch_tick('http://x', {}, lambda: 'moment', FakeClient(False), lambda u: None, lambda *a: None)
     assert calls == ['moment']
+
+
+class FillWatchClient(FakeClient):
+    def __init__(self):
+        super().__init__(False)
+        self.filled = []
+
+
+def fill_tick(monkeypatch, tmp_path, env, run_outcomes=(), fill_outcomes=(), hour=11):
+    """One watch_tick with the drafting and the auto-fill stubbed; returns (calls, sent, order)."""
+    from datetime import date, datetime
+    order, sent, calls = [], [], []
+    for key in ('ACE_AUTO_FILL', 'ACE_AUTO_FILL_AT', 'ACE_TIMESHEET_AUTOSAVE'):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(launcher, 'daily_wanted', lambda: True)
+    monkeypatch.setattr(launcher, 'STATE_FILE', tmp_path / 'daily_watch.json')
+    monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: True)
+    monkeypatch.setattr(launcher, 'today_ist', lambda: date(2026, 12, 2))
+    monkeypatch.setattr(launcher, 'run_once', lambda *a, **kw: order.append('draft') or list(run_outcomes))
+
+    def fill_overdue(client, now, today, state, at):
+        order.append('fill')
+        calls.append(at)
+        state['done'].append('autofill:2026-12-02:2026-12-01')
+        return list(fill_outcomes)
+    monkeypatch.setattr(launcher, 'fill_overdue', fill_overdue)
+    launcher.watch_tick('http://x', {}, lambda: datetime(2026, 12, 2, hour), FillWatchClient(),
+                        lambda u: None, lambda *a: sent.append(a))
+    return calls, sent, order
+
+
+ON = {'ACE_AUTO_FILL': '1', 'ACE_TIMESHEET_AUTOSAVE': '1'}
+
+
+def test_auto_fill_needs_autosave(monkeypatch, tmp_path):
+    calls, sent, order = fill_tick(monkeypatch, tmp_path, {'ACE_AUTO_FILL': '1'})
+    assert calls == [] and order == ['draft']
+
+
+def test_auto_fill_setting_off_makes_no_call(monkeypatch, tmp_path):
+    calls, _, order = fill_tick(monkeypatch, tmp_path, {'ACE_TIMESHEET_AUTOSAVE': '1'})
+    assert calls == [] and order == ['draft']
+    calls, _, _ = fill_tick(monkeypatch, tmp_path, {'ACE_AUTO_FILL': '0', 'ACE_TIMESHEET_AUTOSAVE': '1'})
+    assert calls == []
+
+
+def test_auto_fill_runs_after_drafting_in_the_same_tick_with_one_notification(monkeypatch, tmp_path):
+    from datetime import date
+    from backend.daily_watch import Outcome
+    calls, sent, order = fill_tick(monkeypatch, tmp_path, ON,
+                                   run_outcomes=[Outcome(date(2026, 12, 1), 'drafted')],
+                                   fill_outcomes=[Outcome(date(2026, 11, 30), 'auto_saved')])
+    assert order == ['draft', 'fill'] and len(sent) == 1
+    assert 'drafted' in sent[0][0] and 'filled and saved' in sent[0][0]
+    assert calls == [launcher.day_time(10, 30)]
+
+
+def test_bad_fill_time_falls_back_to_10_30(monkeypatch, tmp_path):
+    calls, _, _ = fill_tick(monkeypatch, tmp_path, ON | {'ACE_AUTO_FILL_AT': 'soon'})
+    assert calls == [launcher.day_time(10, 30)]
+    calls, _, _ = fill_tick(monkeypatch, tmp_path, ON | {'ACE_AUTO_FILL_AT': '10:45'})
+    assert calls == [launcher.day_time(10, 45)]
+
+
+def test_state_is_saved_once_after_both_and_when_the_fill_fails(monkeypatch, tmp_path):
+    from backend import daily_watch
+    saves = []
+    real = daily_watch.save_state
+    monkeypatch.setattr(launcher, 'save_state', lambda *a: saves.append(1) or real(*a))
+    fill_tick(monkeypatch, tmp_path, ON)
+    assert saves == [1]
+    assert daily_watch.load_state(tmp_path / 'daily_watch.json')['done'] == ['autofill:2026-12-02:2026-12-01']
+
+    def boom(*a, **kw):
+        raise RuntimeError('fill crashed')
+    monkeypatch.setattr(launcher, 'fill_overdue', boom)
+    from datetime import datetime
+    launcher.watch_tick('http://x', {}, lambda: datetime(2026, 12, 2, 11), FillWatchClient(),
+                        lambda u: None, lambda *a: None)  # a failed fill must not stop the tick
+    assert saves == [1, 1]
