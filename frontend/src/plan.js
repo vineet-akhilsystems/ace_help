@@ -7,37 +7,48 @@ export function total(tasks) {
   if (!Number.isFinite(sum) || sum < 0) return '00:00';
   return `${String(Math.floor(sum/60)).padStart(2,'0')}:${String(sum%60).padStart(2,'0')}`;
 }
+const clock = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+// Minutes of work: the rows added up, a lunch gap not counted.
+const workSum = tasks => tasks.reduce((n, t) => n + minute(t.end) - minute(t.start), 0);
 export function adjustLongDay(plan) {
   const tasks = plan.tasks || [];
   if (!tasks.length) return plan;
-  const start = minute(tasks[0].start);
-  const end = minute(tasks.at(-1).end);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end - start < 570) return plan;
-  if (tasks.some((task, i) => i && task.start !== tasks[i-1].end)) return plan;
+  const sum = workSum(tasks);
+  if (!Number.isFinite(sum) || sum < 570) return plan;
+  if (tasks.some((task, i) => i && minute(task.start) < minute(tasks[i - 1].end))) return plan;
   const last = tasks.at(-1);
-  const adjustedEnd = start + 555;
+  const adjustedEnd = minute(last.end) - (sum - 555);
   if (minute(last.start) >= adjustedEnd) return plan;
-  const updated = tasks.map((task, i) => i === tasks.length - 1
-    ? {...task, end:`${String(Math.floor(adjustedEnd/60)).padStart(2,'0')}:${String(adjustedEnd%60).padStart(2,'0')}`}
-    : task);
-  return {...plan, tasks:updated, totalHours:total(updated)};
+  const updated = tasks.map((task, i) => i === tasks.length - 1 ? {...task, end: clock(adjustedEnd)} : task);
+  return {...plan, tasks: updated, totalHours: total(updated)};
 }
-const clockText = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const clockText = clock;
+// Mirrors validate_day in backend/app_rules.py: rows in order, at most one 30-60 minute gap (12:00-15:00), 9:00 to under 9:30 of work.
 export function validation(plans, window = [585, 600]) {
   const issues = [];
   for (const p of plans) {
     const fail = msg => issues.push(`${p.date}: ${msg}`);
     if (!p.tasks.length) { fail('Add at least one task.'); continue; }
-    let end = minute(p.tasks[0].start);
-    if (!(end >= window[0] && end <= window[1])) fail(`Start between ${clockText(window[0])} and ${clockText(window[1])}.`);
+    const first = minute(p.tasks[0].start);
+    if (!(first >= window[0] && first <= window[1])) fail(`Start between ${clockText(window[0])} and ${clockText(window[1])}.`);
+    let cursor = first, worked = 0;
+    const gaps = [];
     for (const t of p.tasks) {
       if (!t.description.trim() || t.description.length > 500) fail('Each description needs 1–500 characters.');
       if (t.ticket && !t.description.startsWith(`[${t.ticket}] `)) fail('The selected ticket must prefix its description.');
-      if (minute(t.start) !== end || !(minute(t.end) > end)) fail('Times must be contiguous and end after they start.');
-      end = minute(t.end);
+      const start = minute(t.start), end = minute(t.end);
+      if (!(end > start) || start < cursor) fail('Times must be in order, without overlaps, and end after they start.');
+      else if (start > cursor) gaps.push([cursor, start]);
+      worked += end - start;
+      cursor = end;
     }
-    if (!(end - minute(p.tasks[0].start) >= 540 && end - minute(p.tasks[0].start) < 570))
-      fail('Total must be at least 9 hours and below 9 hours 30 minutes.');
+    if (gaps.length > 1) fail('Only one gap (lunch) is allowed between tasks.');
+    else if (gaps.length) {
+      const [from, to] = gaps[0];
+      if (!(to - from >= 30 && to - from <= 60 && from >= 720 && to <= 900))
+        fail('A gap must last 30 to 60 minutes, start at 12:00 or later and end by 15:00.');
+    }
+    if (!(worked >= 540 && worked < 570)) fail('Total must be at least 9 hours and below 9 hours 30 minutes.');
   }
   return [...new Set(issues)];
 }

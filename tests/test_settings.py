@@ -22,6 +22,14 @@ def test_a_value_cannot_add_lines_to_env():
         env_value('x\nACE_BASE_URL=http://evil')
 
 
+@pytest.fixture(autouse=True)
+def synced(monkeypatch):
+    """Never touch the real start-at-sign-in entry; record what save_settings asks for."""
+    calls = []
+    monkeypatch.setattr(app_settings.autostart, 'sync', lambda on, **kw: calls.append(on), raising=False)
+    return calls
+
+
 @pytest.fixture
 def env(monkeypatch, tmp_path):
     values = {'ACE_USERNAME': 'old', 'ACE_PASSWORD': 'pw'}
@@ -192,6 +200,25 @@ def test_hidden_tabs_and_reminder_are_saved_only_when_sent(env, tmp_path):
         update(tmp_path, hiddenTabs=['dashboard'])  # the Dashboard, Timesheet and Settings always stay
 
 
+def test_switching_the_daily_draft_off_removes_the_sign_in_entry(env, tmp_path, synced):
+    save = lambda k, v: None
+    app_settings.save_settings(update(tmp_path), save=save)
+    app_settings.save_settings(update(tmp_path, reminder=True), save=save)
+    assert synced == []  # switching on is left to the watcher, which checks the login too
+    app_settings.save_settings(update(tmp_path, reminder=False), save=save)
+    assert synced == [False]
+
+
+def test_a_sign_in_entry_that_cannot_be_removed_does_not_stop_the_save(env, tmp_path, monkeypatch, capsys):
+    def refuse(on, **kw):
+        raise PermissionError('denied')
+    monkeypatch.setattr(app_settings.autostart, 'sync', refuse)
+    saved = {}
+    app_settings.save_settings(update(tmp_path, reminder=False), save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_REMINDER'] == '0'
+    assert 'start at sign-in' in capsys.readouterr().out
+
+
 def test_read_settings_reports_hidden_tabs_and_reminder(env):
     assert app_settings.read_settings()['hiddenTabs'] == [] and app_settings.read_settings()['reminder'] is True
     env.update({'ACE_HIDDEN_TABS': 'assign,bogus', 'ACE_REMINDER': '0'})
@@ -244,3 +271,67 @@ def test_a_new_pc_starts_with_the_everyday_folders(env, tmp_path, monkeypatch):
     env['AGENT_SCAN_ROOT'] = str(tmp_path / 'Desktop')  # once saved, the person's own choice stays
     monkeypatch.setattr(app_settings, 'scan_roots', lambda: [tmp_path / 'Desktop'])
     assert app_settings.suggested_folders() == [str(tmp_path / 'Desktop')]
+
+
+def test_start_pc_and_lunch_are_saved_only_when_sent(env, tmp_path):
+    saved = {}
+    save = lambda k, v: saved.update({k: v})
+    app_settings.save_settings(update(tmp_path, start='08:20', startFromPc=True, lunch='13:15'), save=save)
+    assert (saved['ACE_START'], saved['ACE_START_FROM_PC'], saved['ACE_LUNCH']) == ('08:20', '1', '13:15')
+    saved.clear()
+    app_settings.save_settings(update(tmp_path, startFromPc=False, lunch='off'), save=save)
+    assert (saved['ACE_START_FROM_PC'], saved['ACE_LUNCH']) == ('0', 'off') and 'ACE_START' not in saved
+    saved.clear()
+    app_settings.save_settings(update(tmp_path), save=save)
+    assert not {'ACE_START', 'ACE_START_FROM_PC', 'ACE_LUNCH'} & set(saved)
+
+
+@pytest.mark.parametrize('changes', [{'start': '06:59'}, {'start': '12:01'}, {'start': '9:00'}, {'start': 'soon'},
+                                     {'lunch': '12:10'}, {'lunch': '11:45'}, {'lunch': '14:15'}, {'lunch': 'none'}])
+def test_start_and_lunch_outside_their_range_are_refused(tmp_path, changes):
+    with pytest.raises(ValueError):
+        update(tmp_path, **changes)
+
+
+@pytest.mark.parametrize('changes', [{'start': '07:00'}, {'start': '12:00'}, {'start': '09:07'},
+                                     {'lunch': '12:00'}, {'lunch': '14:00'}, {'lunch': 'off'}])
+def test_start_and_lunch_edges_are_accepted(tmp_path, changes):
+    update(tmp_path, **changes)
+
+
+def test_bad_start_is_422_through_the_api(env, tmp_path):
+    body = {'username': 'old', 'name': 'Asha Rao', 'sources': ['email'], 'folders': [str(tmp_path)]}
+    client = TestClient(main.app)
+    assert client.post('/settings', headers=HEADERS, json=body | {'start': '06:00'}).status_code == 422
+    assert client.post('/settings', headers=HEADERS, json=body | {'lunch': '12:10'}).status_code == 422
+
+
+def test_read_settings_reports_start_pc_and_lunch(env, monkeypatch):
+    got = app_settings.read_settings()
+    assert (got['start'], got['startFromPc'], got['lunch']) == ('09:45', False, 'off')
+    monkeypatch.setenv('ACE_START', '08:30')
+    monkeypatch.setenv('ACE_START_FROM_PC', '1')
+    monkeypatch.setenv('ACE_LUNCH', '13:00')
+    got = app_settings.read_settings()
+    assert (got['start'], got['startFromPc'], got['lunch']) == ('08:30', True, '13:00')
+
+
+def test_old_page_keeps_start_and_lunch(env, tmp_path):
+    saved = {}
+    app_settings.save_settings(update(tmp_path, shift='9'), save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_SHIFT'] == '9'
+    assert not {'ACE_START', 'ACE_START_FROM_PC', 'ACE_LUNCH'} & set(saved)
+    assert app_settings.read_settings()['shift'] in ('9', '10')
+
+
+def test_auto_fill_is_saved_only_when_sent_and_read_back(env, tmp_path):
+    saved = {}
+    app_settings.save_settings(update(tmp_path), save=lambda k, v: saved.update({k: v}))
+    assert 'ACE_AUTO_FILL' not in saved
+    app_settings.save_settings(update(tmp_path, autoFill=True), save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_AUTO_FILL'] == '1'
+    app_settings.save_settings(update(tmp_path, autoFill=False), save=lambda k, v: saved.update({k: v}))
+    assert saved['ACE_AUTO_FILL'] == '0'
+    assert app_settings.read_settings()['autoFill'] is False  # default off
+    env['ACE_AUTO_FILL'] = '1'
+    assert app_settings.read_settings()['autoFill'] is True

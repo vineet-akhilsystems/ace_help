@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {api} from './api';
-import {OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems} from './settings';
+import {LUNCH_OPTIONS, OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems} from './settings';
 import {AiTools} from './ai-tools';
 
 const STEPS = ['Sign in to ACE', 'Your timesheet', 'AI helper', 'Tabs'];
@@ -26,8 +26,8 @@ export function Welcome({onDone, version = ''}) {
     {error ? <div role="alert" className="error">{error}</div> : <p>Loading…</p>}</div></div>;
 
   const set = patch => { setForm(f => ({...f, ...patch})); setError(''); };
-  const loginProblems = settingsProblems(form, settings.passwordSaved).filter(p => !p.includes('client') && !p.includes('module'));
-  const timesheetProblems = settingsProblems(form, settings.passwordSaved).filter(p => p.includes('client') || p.includes('module'));
+  const loginProblems = settingsProblems(form, settings.passwordSaved).filter(p => !p.includes('client') && !p.includes('module') && !p.includes('start time'));
+  const timesheetProblems = settingsProblems(form, settings.passwordSaved).filter(p => p.includes('client') || p.includes('module') || p.includes('start time'));
 
   async function save() {
     const body = await api('/settings', settingsPayload(form));
@@ -96,11 +96,14 @@ export function Welcome({onDone, version = ''}) {
 
       {step === 1 && <section>
         {loginOk && <div role="status" className="covered">✓ {loginOk}</div>}
-        <p><b>Your shift</b></p>
-        {[['9', '9 am – 6 pm'], ['10', '10 am – 7 pm']].map(([value, label]) => <label key={value} className="check">
-          <input type="radio" name="welcome-shift" checked={form.shift === value} onChange={() => set({shift: value})}/>{label}
-        </label>)}
-        <small>Your timesheet starts 15 minutes before your shift: 08:45 or 09:45.</small>
+        <p><b>Your start time</b></p>
+        <input type="time" min="07:00" max="12:00" step="300" value={form.start} onChange={e => set({start: e.target.value})}/>
+        <small>Your first row starts at this time.</small>
+        <p><b>Lunch break</b></p>
+        <select value={form.lunch} onChange={e => set({lunch: e.target.value})}>
+          {LUNCH_OPTIONS.map(v => <option key={v} value={v}>{v === 'off' ? 'No lunch break' : v}</option>)}
+        </select>
+        <small>A 60-minute gap in your timesheet. You still get 9 hours of work rows.</small>
         <p><b>What your timesheet rows say in ACE</b></p>
         <div className="settings-grid">
           <label>Name of Client<input list="welcome-clients" value={form.tsClient} onChange={e => set({tsClient: e.target.value})}/></label>
@@ -146,7 +149,7 @@ export function Welcome({onDone, version = ''}) {
         </label>)}
         <label className="check settings-source">
           <input type="checkbox" checked={form.reminder !== false} onChange={e => set({reminder: e.target.checked})}/>
-          <span><b>Remind me when a day isn't filled</b><br/><small>Once a day, an hour into your shift, a message by the clock says if your last working day is missing in ACE. Only when ACE Assistant was started from its shortcut.</small></span>
+          <span><b>Draft my day at the end of my shift and catch up on missed days</b><br/><small>ACE Assistant starts when you sign in. After your shift it drafts the day with your AI helper and opens it for you to review. Nothing is saved in ACE until you press Fill or switch on filling by 10:30 in Settings.</small></span>
         </label>
         <div className="welcome-actions">
           <button className="ghost" disabled={!!busy} onClick={() => setStep(2)}>Back</button>

@@ -1,11 +1,12 @@
 import React, {useEffect, useState} from 'react';
 import {api} from './api';
-import {OPTIONAL_TABS, formFrom, settingsPayload, settingsProblems, toggleFolder} from './settings';
+import {LUNCH_OPTIONS, OPTIONAL_TABS, autoFillAllowed, formFrom, settingsPayload, settingsProblems, switchChange, toggleFolder} from './settings';
 import {PageHeader} from './layout';
 import {AiTools} from './ai-tools';
+import {WHATS_NEW} from './whats-new';
 
 const SECTIONS = [['account', 'Your ACE account'], ['sources', 'What the app may read'], ['folders', 'Folders and drives'],
-  ['timesheet', 'Timesheet'], ['tabs', 'Tabs'], ['ai', 'AI helper'], ['more', 'More (optional)']];
+  ['timesheet', 'Timesheet'], ['tabs', 'Tabs'], ['ai', 'AI helper'], ['whatsnew', 'What\'s new'], ['more', 'More (optional)']];
 
 // The Settings tab: everything a new user sets once, kept in their own .env on this PC.
 export function Settings({modeSwitch, onSaved}) {
@@ -139,11 +140,16 @@ export function Settings({modeSwitch, onSaved}) {
 
       <section id="settings-timesheet" className="panel dash-summary">
         <h3>Timesheet</h3>
-        <p className="dash-muted"><b>Your shift</b></p>
-        {[['9', '9 am – 6 pm'], ['10', '10 am – 7 pm']].map(([value, label]) => <label key={value} className="check">
-          <input type="radio" name="shift" checked={form.shift === value} onChange={() => set({shift: value})}/>{label}
-        </label>)}
-        <small>Your timesheet starts 15 minutes before your shift: 08:45 or 09:45.</small>
+        <p className="dash-muted"><b>Your start time</b></p>
+        <input type="time" min="07:00" max="12:00" step="300" value={form.start} onChange={e => set({start: e.target.value})}/>
+        <small>Your first row starts at this time.</small>
+        <label className="check"><input type="checkbox" checked={!!form.startFromPc} onChange={e => set({startFromPc: e.target.checked})}/>Start from when my PC is switched on</label>
+        <small>ACE Assistant notes the first time it runs each morning and starts that day's timesheet then.</small>
+        <p className="dash-muted"><b>Lunch break</b></p>
+        <select value={form.lunch} onChange={e => set({lunch: e.target.value})}>
+          {LUNCH_OPTIONS.map(v => <option key={v} value={v}>{v === 'off' ? 'No lunch break' : v}</option>)}
+        </select>
+        <small>A 60-minute gap in your timesheet. You still get 9 hours of work rows.</small>
         <p className="dash-muted"><b>Your timesheet rows in ACE</b></p>
         <div className="settings-grid">
           <label>Name of Client<input list="settings-clients" value={form.tsClient}
@@ -163,12 +169,17 @@ export function Settings({modeSwitch, onSaved}) {
             : 'Save your ACE login first, then load the client and module lists.'}</small>
         </div>}
         <label className="check settings-source">
-          <input type="checkbox" checked={!!form.autoSave} onChange={e => set({autoSave: e.target.checked})}/>
+          <input type="checkbox" checked={!!form.autoSave} onChange={e => set(switchChange({autoSave: e.target.checked}))}/>
           <span><b>Save timesheets in ACE automatically</b><br/><small>After Fill has checked every row, the app clicks Save in ACE and checks the saved rows. Off: you click Save in ACE yourself.</small></span>
         </label>
         <label className="check settings-source">
-          <input type="checkbox" checked={form.reminder !== false} onChange={e => set({reminder: e.target.checked})}/>
-          <span><b>Remind me when a day isn't filled</b><br/><small>Once a day, an hour into your shift, a message by the clock says if your last working day is missing in ACE. Only when ACE Assistant was started from its shortcut.</small></span>
+          <input type="checkbox" checked={!!form.autoFill && autoFillAllowed(form)} disabled={!autoFillAllowed(form)}
+            onChange={e => set({autoFill: e.target.checked})}/>
+          <span><b>Fill and save my timesheet myself if it isn't done by 10:30</b><br/><small>Only past days that are still empty in ACE and already have a draft. Needs "Save timesheets in ACE automatically" and "Draft my day at the end of my shift and catch up on missed days" on. Mark holidays and leave on the Dashboard so they are not filled.</small></span>
+        </label>
+        <label className="check settings-source">
+          <input type="checkbox" checked={form.reminder !== false} onChange={e => set(switchChange({reminder: e.target.checked}))}/>
+          <span><b>Draft my day at the end of my shift and catch up on missed days</b><br/><small>ACE Assistant starts when you sign in. After your shift it drafts the day with your AI helper and opens it for you to review. Nothing is saved in ACE until you press Fill, unless you switch on filling by 10:30 above.</small></span>
         </label>
       </section>
 
@@ -184,6 +195,14 @@ export function Settings({modeSwitch, onSaved}) {
       <section id="settings-ai" className="panel dash-summary">
         <h3>AI helper</h3>
         <AiTools value={form.agent} onChange={agent => set({agent})}/>
+      </section>
+
+      <section id="settings-whatsnew" className="panel dash-summary">
+        <h3>What's new</h3>
+        {WHATS_NEW.slice(0, 5).map(e => <div key={e.date + e.title} className="whats-new-entry">
+          <b>{e.title}</b> <small>{new Date(e.date + 'T12:00:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'})}</small>
+          <ul>{e.items.map(i => <li key={i}>{i}</li>)}</ul>
+        </div>)}
       </section>
 
       <details id="settings-more" className="panel dash-summary">

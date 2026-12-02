@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {OPTIONAL_TABS, aiChip, formFrom, settingsPayload, settingsProblems, toggleFolder, updateNote, versionLine, visibleModes} from './settings';
+import {OPTIONAL_TABS, aiChip, autoFillAllowed, formFrom, settingsPayload, settingsProblems, switchChange, toggleFolder, updateNote, versionLine, visibleModes} from './settings';
 
 describe('toggleFolder', () => {
   it('adds at the end and removes regardless of case or trailing slash', () => {
@@ -30,12 +30,23 @@ describe('formFrom', () => {
   });
 });
 
-describe('shift', () => {
-  it('defaults to 10 and is sent in the payload', () => {
-    expect(formFrom({username: 'asha'}).shift).toBe('10');
-    expect(formFrom({username: 'asha', shift: '9'}).shift).toBe('9');
-    expect(settingsPayload(formFrom({username: 'asha', shift: '9'})).shift).toBe('9');
-    expect(settingsPayload(formFrom({username: 'asha'})).shift).toBe('10');
+describe('autoFill', () => {
+  it('round-trips and is off unless saved on', () => {
+    expect(settingsPayload(formFrom({username: 'asha', autoFill: true, autoSave: true})).autoFill).toBe(true);
+    expect(settingsPayload(formFrom({username: 'asha', autoSave: true})).autoFill).toBe(false);
+  });
+  it('needs auto-save and the daily draft, in the saved settings and in the form', () => {
+    expect(autoFillAllowed(formFrom({username: 'asha', autoSave: true}))).toBe(true);
+    expect(autoFillAllowed(formFrom({username: 'asha', autoSave: true, reminder: false}))).toBe(false);
+    expect(autoFillAllowed(formFrom({username: 'asha', autoSave: false}))).toBe(false);
+    expect(settingsPayload(formFrom({username: 'asha', autoFill: true, autoSave: true, reminder: false})).autoFill).toBe(false);
+    expect(settingsPayload(formFrom({username: 'asha', autoFill: true})).autoFill).toBe(false);
+  });
+  it('is cleared when auto-save or the daily draft is unticked, and kept otherwise', () => {
+    expect(switchChange({reminder: false})).toEqual({reminder: false, autoFill: false});
+    expect(switchChange({autoSave: false})).toEqual({autoSave: false, autoFill: false});
+    expect(switchChange({reminder: true})).toEqual({reminder: true});
+    expect(switchChange({autoSave: true})).toEqual({autoSave: true});
   });
 });
 
@@ -104,5 +115,28 @@ describe('versionLine', () => {
   it('names the number, the date of the code and the commit', () => {
     expect(versionLine({number: '1.58', date: '2026-11-28', commit: 'a4f0436'})).toBe('Version 1.58 · 28 Nov 2026 · a4f0436');
     expect(versionLine(null)).toBe('');
+  });
+});
+
+describe('start time and lunch', () => {
+  it('defaults and round trip', () => {
+    expect(formFrom({username: 'asha'})).toMatchObject({start: '09:45', startFromPc: false, lunch: 'off'});
+    expect(formFrom({username: 'asha', shift: '9'}).start).toBe('08:45');
+    const form = formFrom({username: 'asha', start: '08:30', startFromPc: true, lunch: '13:00'});
+    expect(settingsPayload(form)).toMatchObject({start: '08:30', startFromPc: true, lunch: '13:00'});
+    expect(settingsPayload(form)).not.toHaveProperty('shift');
+  });
+});
+
+describe('start time problems', () => {
+  const base = formFrom({username: 'asha', name: 'Asha K', folders: ['C:\\Work']});
+  const msg = 'Enter a start time between 07:00 and 12:00.';
+  it('blocks an empty, malformed or out-of-range start', () => {
+    for (const start of ['', '9:45', '06:55', '12:05', '13:00']) {
+      expect(settingsProblems({...base, start}, true)).toContain(msg);
+    }
+  });
+  it('accepts 07:00, 09:45 and 12:00', () => {
+    for (const start of ['07:00', '09:45', '12:00']) expect(settingsProblems({...base, start}, true)).not.toContain(msg);
   });
 });

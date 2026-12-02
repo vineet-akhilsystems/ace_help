@@ -1,6 +1,6 @@
 import re
 import hashlib
-from backend.app_rules import allocate, allocate_natural, clock, minutes, workplace
+from backend.app_rules import allocate, allocate_natural, clock, day_start, lunch_time, minutes, with_lunch, workplace
 from backend.app_models import DayPlan, StrictModel, Task
 
 
@@ -68,19 +68,24 @@ def build_day_plan(day, items, warnings, activity_summary=None):
     seed = hashlib.sha256(day.isoformat().encode()).digest()
     target_minutes = 540 + int.from_bytes(seed[:2], 'big') % 30
     times = allocate_natural([i.durationMinutes for i in items],
-                             [i.description for i in items], target_minutes)
-    if any(i.durationMinutes is not None and minutes(end) - minutes(start) != i.durationMinutes
-           for i, (start, end) in zip(items, times)):
+                             [i.description for i in items], target_minutes, start=day_start(day))
+    rows = with_lunch(times, lunch_time())
+    summed = {}
+    for index, start, end in rows:
+        summed[index] = summed.get(index, 0) + minutes(end) - minutes(start)
+    if any(i.durationMinutes is not None and summed[n] != i.durationMinutes for n, i in enumerate(items)):
         warnings.append('The final task was extended to meet the daily time window. Review the allocation.')
     tasks = []
-    for item, (start, end) in zip(items, times):
+    for index, start, end in rows:
+        item = items[index]
         clean_desc = humanize(TICKET_MENTION.sub('', item.description))
         full_desc = (f'[{item.ticket}] ' + clean_desc if item.ticket else clean_desc)[:500]
         tasks.append(Task(description=full_desc, start=start, end=end,
                           ticket=item.ticket, matchReason=item.reason, evidence=item.evidence,
                           **({'taskName': item.taskName} if item.taskName else {})))
+    worked = sum(minutes(end) - minutes(start) for _, start, end in rows)
     return DayPlan(date=day, workplace=workplace(day),
-                   totalHours=clock(minutes(times[-1][1]) - minutes(times[0][0])),
+                   totalHours=clock(worked),
                    tasks=tasks, warnings=warnings, activitySummary=activity_summary)
 
 

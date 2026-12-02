@@ -34,6 +34,17 @@ All commands from the repo root in PowerShell unless noted. Python is always the
   in `runtime/app.log`). `main.app_busy` also counts open visible ACE tabs and any request in the last 15 minutes
   (except the page's background polls, `BACKGROUND_POLLS`); anything long-running must show up there or a restart
   can cut it off. A version the restart could not apply is kept in `runtime/self_update.json` and not retried.
+  Daily watcher (`backend/daily_watch.py`, started by the launcher as `watch_daily`, a tick every 5 min, first one
+  60 s after start): drafts today once the shift has ended (day start + 9:15, +1 h when a lunch break is set (asked 2026-12-01); `ACE_DAILY_WATCH_AT=HH:MM`
+  overrides it for tests) and catches up the last 3 working days from day start − 0:30 (day start: `app_rules.day_start`, the recorded PC time in `runtime/day_start.json` or the start setting). It notifies (`backend/notify.py`),
+  then opens `/?review=DATE` in the browser, or sets `pendingReview` (`POST /review`) when an app page is open
+  (`/health` `pageOpen`, kept alive by the page's `/health?page=1` poll). State: `runtime/daily_watch.json` (max 4 tries per
+  item per day; ACE busy with another job counts none, and when ACE cannot be read the tick stops after one sign-in
+  and counts a try for every waiting day). The launcher also keeps a start-at-sign-in entry (`backend/autostart.py`: Run key / LaunchAgent /
+  `.desktop`; it runs the script `ace_assistant.pyw --background`, which opens no browser — a script path, not `-m`,
+  because Windows starts it in System32) in step with `ACE_REMINDER`, rewriting an entry from another folder or an
+  older version (`autostart.is_current`); switching the setting off in Settings removes it at once. Saving rules are
+  unchanged: the watcher only drafts; the user reviews and fills.
 - `start.ps1` runs `update.ps1` first and only reinstalls/rebuilds when `HEAD` differs from `runtime/built.txt` or the
   tree is dirty (`-Rebuild` forces it, `-Open` opens the browser). Colleagues' copies track `main`, so merging to
   `main` is a release. Never put personal settings in tracked files: they belong in `.env` / `runtime/`.
@@ -75,10 +86,11 @@ reads them with `streamEvents` in `frontend/src/api.js`).
   `services/excel_online.py` (downloads the OneDrive workbook and types numbers via the Name Box in a hidden Chrome).
   Settings, ledger and timer state live in `runtime/assign_*.json`.
 - `app_settings.py` — the Settings tab (`GET/POST /settings`, `/settings/pick-folder`): ACE login, `ACE_ASSIGNEE`,
-  `AGENT_CONTEXT_SOURCES` (`none` when all are off), `AGENT_SCAN_ROOT`, `AGENT_DEFAULT`, Sarvam key, written to `.env`
+  `AGENT_CONTEXT_SOURCES` (`none` when all are off), `AGENT_SCAN_ROOT`, `AGENT_DEFAULT`, Sarvam key, the start time (`ACE_START`), start from the PC switch-on time (`ACE_START_FROM_PC`) and the lunch
+  break (`ACE_LUNCH`, `off` or 12:00–14:00 in 15-minute steps), written to `.env`
   with `save_setting` (values quoted so passwords survive; `.env` is read with `interpolate=False`). Secrets are
-  write-only. Also `ACE_HIDDEN_TABS` (ideas/tasks/assign a person does not use) and `ACE_REMINDER` (the launcher's
-  daily tray reminder, `watch_reminders`). Until a login and name are saved the frontend shows the three-step
+  write-only. Also `ACE_HIDDEN_TABS` (ideas/tasks/assign a person does not use), `ACE_AUTO_FILL` / `ACE_AUTO_FILL_AT` (fill and save overdue days from their draft; the time is `.env` only) and `ACE_REMINDER` (the daily
+  watcher and start at sign-in; default on). Until a login and name are saved the frontend shows the three-step
   `welcome.jsx` instead of the tabs; `POST /settings/test-login` signs in once in a throwaway hidden browser.
   Without an AI helper, `POST /plan/notes` (`planner.notes_to_items`) turns notes into rows, one per line.
   A new PC starts with Documents, Desktop and Downloads (`app_settings.known_folder`) and every source on; whole
@@ -114,7 +126,7 @@ reads them with `streamEvents` in `frontend/src/api.js`).
 (Dashboard, Timesheet `App`, Ticket ideas, Create tasks `TaskApp`, Ticket assignment `TicketAssign` in
 `ticket-assign.jsx`) so switching never loses state; cross-tab flows
 pass `{..., at: Date.now()}` props through `Root` (e.g. Timesheet "Create tickets" → `ticketJob` → Create tasks;
-saved tickets → `linked` → Timesheet rows tagged). Pure logic lives in `plan.js` / `agent.js` with vitest tests;
+saved tickets → `linked` → Timesheet rows tagged). Pure logic lives in `plan.js` / `agent.js` / `whats-new.js` with vitest tests;
 keep new logic there rather than in components.
 Every tab renders the `modeSwitch` prop first (the shared `TopBar` in `layout.jsx`: brand, tabs, Help, ACE account)
 and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `design/ace_design.pen`: spacing only
@@ -123,6 +135,13 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
 ## Rules that must hold
 
 - **Timesheets are saved by the app only when the user turns on `ACE_TIMESHEET_AUTOSAVE`** (Settings → Save timesheets in ACE automatically; asked for by the user on 2026-11-28). It saves a day only after every filled row was verified and ACE's zero-length rows were removed, then re-reads the date to confirm; otherwise the user saves each day in ACE.
+  Exception, asked for by the user on 2026-12-01/02 ("it should fill yesterday ACE before 11 am morning … if the laptop
+  is on it should do it", fill and save without review): with `ACE_AUTO_FILL` on (default off) **and** auto-save on, the
+  launcher watcher (`daily_watch.fill_overdue`, from `ACE_AUTO_FILL_AT`, default 10:30) asks `POST /fill/auto` for each of
+  the last 3 working days before today. The backend fills and saves only a day still `missing`/`failed` in ACE that has a
+  stored draft passing the day rules (the usual verified fill and audit log), never today, and the user gets one
+  notification naming each day. A day the user is changing in the app (the page's poll reports it: `daysInUse` in
+  `agent.js`) is left alone (`in_use`); a merely loaded plan, such as the morning review, is still filled.
 - **ACE tickets are saved only** for drafts the user reviewed, ticked, and sent with "Create selected in ACE"
   (`/tasks/create`); "Fill only" (`/tasks/fill`) never saves. Every fill/save is appended to `runtime/audit.jsonl`.
   Exception, asked for by the user on 2026-11-25: Timesheet → "Create & save tickets" saves the drafts for untagged
@@ -140,9 +159,14 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   side (`client_remark`), Employee Remarks a short first-person note from our side (agent-written, else
   `employee_remark`), assignee `ACE_ASSIGNEE` (default `Vineet Kukreti`)
   ticked in Assign To. Before proposing a ticket for own work, check the user's assigned tickets.
-- Timesheet day rules (`app_rules.py`, mirrored in `plan.js`): working days Mon–Sat; workplace `Home` on Friday,
-  `Office` otherwise; first task starts 09:45–10:00 (`ACE_SHIFT=10`, default) or 08:45–09:00 (`ACE_SHIFT=9`, the 9 am – 6 pm shift; `app_rules.shift_window`, Settings "Your shift"); contiguous rows; total ≥ 9:00 and < 9:30; a tagged row's
+- Timesheet day rules (`app_rules.py`, mirrored in `plan.js`; start time and lunch asked for by the user on 2026-12-01):
+  working days Mon–Sat; workplace `Home` on Friday, `Office` otherwise; the first row starts at the user's start time
+  (`ACE_START`, 07:00–12:00; unset it comes from `ACE_SHIFT`: 08:45 or 09:45) within 15 minutes after it, or, with
+  `ACE_START_FROM_PC`, at the PC switch-on time recorded for that day (`runtime/day_start.json`); rows run in order
+  with no overlap and at most one lunch gap (`ACE_LUNCH`, a 30–60 minute gap starting at or after 12:00 and ending by
+  15:00; **off by default**); the work total (sum of the rows, gap excluded) is ≥ 9:00 and < 9:30; a tagged row's
   description starts with `[ASPL-NNNNNN] `; descriptions ≤ 500 chars with no file names, paths or commit hashes.
+  Risk: ACE has not yet been filled with a day that has a gap; watch the first such fill (`debugging-ace-fills`).
 - Everything written into ACE (timesheet rows, ticket descriptions, remarks) is the user's record of work, written
   **gently and modestly** — a plain "I fixed …, then I checked …": specific about what and where, but no praise,
   no claims about importance, no sales words (successfully, seamless, robust, proactively, took ownership). The user
@@ -154,6 +178,10 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
 - **This repo is never the user's work.** Every scan (git commits, files, ticket ideas, agent `list_dir`/`read_file`/
   `git_*`) must go through `safe_fs.is_excluded`, which skips this folder, any copy named `ace_portal_automation`,
   and `AGENT_EXCLUDE` folders. New scanners must use it too.
+
+- **Every user-facing release adds an entry to `WHATS_NEW` in `frontend/src/whats-new.js`** (newest first, dated, plain modest
+  one-sentence items, no version numbers). Settings shows the latest 5; the update note lists entries newer than
+  the `ace-seen-whats-new` key (newest entry date + title) in localStorage.
 
 ## ACE portal gotchas
 
@@ -177,6 +205,7 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
 | `testing-voice-transcription` | `/transcribe`, Sarvam, generating test speech |
 | `optimizing-agent-prompts` | improving agent prompts with a fixed test set |
 | `extending-ace-assistant` | adding endpoints, tabs, cross-tab flows, settings |
+| `testing-daily-watch` | the end-of-shift auto-draft, morning catch-up, start at sign-in, review pop-up |
 | `creating-project-skills` | adding or updating these skills |
 
 `agent/ace-timesheet/SKILL.md` is not a developer skill: it instructs the read-only drafting agents.

@@ -3,12 +3,15 @@
 Every value lives in the user's own .env (gitignored), so pulling new code never touches it.
 Passwords and keys are write-only: the tab learns only whether one is saved.
 """
+import re
 import string
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
+from backend import autostart
+from backend.app_rules import clock, lunch_time, start_from_pc, start_setting
 from backend.app_models import TASK_NAMES, StrictModel, ts_client, ts_module, ts_task_name
 from backend.config import RUNTIME, save_setting, setting, timesheet_autosave
 from backend.services import agent_runner, work_context
@@ -47,13 +50,36 @@ class SettingsUpdate(StrictModel):
     speechKey: str = Field(default='', max_length=200)  # empty keeps the saved one
     autoSave: bool = False
     shift: Literal['9', '10'] | None = None  # omitted by an old page: the saved shift stays
+    # First-task start (07:00-12:00), start from the PC switch-on time, lunch gap ('off' or 12:00-14:00 in 15 minutes).
+    start: str | None = Field(default=None, pattern=r'^([01]\d|2[0-3]):[0-5]\d$')
+    startFromPc: bool | None = None
+    lunch: str | None = None
     # Each person's own ACE timesheet fields; omitted: the saved ones stay.
     tsClient: str | None = Field(default=None, min_length=1, max_length=200)
     tsModule: str | None = Field(default=None, min_length=1, max_length=200)
     tsTaskName: str | None = None
     # Tabs a person does not use (HR rarely needs ticket tools); omitted: the saved choice stays.
     hiddenTabs: list[Literal['ideas', 'tasks', 'assign']] | None = None
-    reminder: bool | None = None  # tray reminder when the last working day is not filled
+    reminder: bool | None = None  # daily draft: draft unfilled days near the shift end, start at sign-in
+    autoFill: bool | None = None  # fill and save past empty days from their draft by 10:30; omitted: unchanged
+
+    @field_validator('start')
+    @classmethod
+    def _start_in_range(cls, value):
+        if value is not None and not '07:00' <= value <= '12:00':
+            raise ValueError('The start time must be between 07:00 and 12:00.')
+        return value
+
+    @field_validator('lunch')
+    @classmethod
+    def _lunch_in_range(cls, value):
+        if value is None or value == 'off':
+            return value
+        found = re.fullmatch(r'(\d\d):(\d\d)', value)
+        minutes = int(found[1]) * 60 + int(found[2]) if found else -1
+        if not 720 <= minutes <= 840 or minutes % 15:
+            raise ValueError('Lunch must be off, or between 12:00 and 14:00 in 15-minute steps.')
+        return value
 
 
 def ace_lists() -> dict:
@@ -94,8 +120,13 @@ def hidden_tabs() -> list[str]:
 
 
 def reminder_on() -> bool:
-    """The daily "last working day is not filled" tray reminder; on unless switched off."""
+    """The daily draft: near the end of the shift the app drafts an unfilled day and says so; on unless switched off."""
     return setting('ACE_REMINDER', '1').strip().lower() not in ('0', 'false', 'no', 'off')
+
+
+def auto_fill_on() -> bool:
+    """Fills and saves past empty days from their draft (needs auto-save); off unless the user switched it on."""
+    return setting('ACE_AUTO_FILL').strip().lower() in ('1', 'true', 'yes', 'on')
 
 
 def drives() -> list[str]:
@@ -160,6 +191,9 @@ def read_settings() -> dict:
         'agents': agent_runner.available_agents(),
         'autoSave': timesheet_autosave(),
         'shift': '9' if setting('ACE_SHIFT', '10').strip() == '9' else '10',
+        'start': clock(start_setting()),
+        'startFromPc': start_from_pc(),
+        'lunch': clock(lunch_time()) if lunch_time() is not None else 'off',
         'tsClient': ts_client(),
         'tsModule': ts_module(),
         'tsTaskName': ts_task_name(),
@@ -169,6 +203,7 @@ def read_settings() -> dict:
         'speechKeySaved': bool(setting('SARVAM_API_KEY')),
         'hiddenTabs': hidden_tabs(),
         'reminder': reminder_on(),
+        'autoFill': auto_fill_on(),
         'configured': bool(username and setting('ACE_PASSWORD', legacy='PASSWORD') and name),
     }
 
@@ -195,6 +230,11 @@ def save_settings(update: SettingsUpdate, save=save_setting) -> dict:
         raise ValueError(f'Unknown task name: {update.tsTaskName}.')
     ace_fields = {}
     lists = ace_lists() if update.tsClient or update.tsModule else {}
+    for env_name, value in (('ACE_START', update.start), ('ACE_LUNCH', update.lunch)):
+        if value is not None:
+            ace_fields[env_name] = value
+    if update.startFromPc is not None:
+        ace_fields['ACE_START_FROM_PC'] = '1' if update.startFromPc else '0'
     for env_name, value, kind in (('ACE_TS_CLIENT', update.tsClient, 'client'),
                                   ('ACE_TS_MODULE', update.tsModule, 'module')):
         if value is None:
@@ -227,6 +267,13 @@ def save_settings(update: SettingsUpdate, save=save_setting) -> dict:
         save('ACE_HIDDEN_TABS', ','.join(dict.fromkeys(update.hiddenTabs)))
     if update.reminder is not None:
         save('ACE_REMINDER', '1' if update.reminder else '0')
+    if update.autoFill is not None:
+        save('ACE_AUTO_FILL', '1' if update.autoFill else '0')
+    if update.reminder is False:  # no daily draft: stop starting at sign-in now, not at the watcher's next tick
+        try:
+            autostart.sync(False)
+        except OSError as exc:
+            print(f'[settings] could not remove start at sign-in: {exc!r}', flush=True)
     if update.speechKey:
         save('SARVAM_API_KEY', update.speechKey)
     if login_changed:

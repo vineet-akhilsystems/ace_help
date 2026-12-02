@@ -29,8 +29,8 @@ from your real work, then fills them in a Chrome window you can watch.
    - downloads the app to `%USERPROFILE%\ace_portal_automation` and builds it,
    - adds an **ACE Assistant** shortcut to the desktop and Start menu,
    - opens the app on **Settings**.
-3. On Settings they enter their ACE login and their name as it appears in ACE, pick their shift (9 am – 6 pm or
-   10 am – 7 pm), tick what the app may look at, pick folders or drives, and choose an AI helper.
+3. On Settings they enter their ACE login and their name as it appears in ACE, set their start time (or start from when the PC
+   is switched on) and an optional lunch break, tick what the app may look at, pick folders or drives, and choose an AI helper.
 
 `setup\ace-assistant.iss` builds the `.exe` (Inno Setup 6: `ISCC.exe setup\ace-assistant.iss`). The `.exe` only starts
 the install; app code updates arrive from GitHub by themselves, so rebuild it only when the install steps change.
@@ -89,7 +89,8 @@ The app has six tabs. Switching tabs never loses what you were doing.
 Dates that already have rows in ACE are skipped. Ranges are at most 63 days and skip Sundays.
 
 **Day rules** (checked before filling): Mon–Sat working days; workplace `Home` on Friday, `Office` otherwise; first task
-starts 09:45–10:00; rows are contiguous; total is at least 9:00 and under 9:30; a ticketed row starts with
+starts at your start time (or when the PC is switched on); rows run one after another, with an optional
+60-minute lunch gap between 12:00 and 15:00; work rows total is at least 9:00 and under 9:30; a ticketed row starts with
 `[ASPL-NNNNNN] `; descriptions are at most 500 characters with no file names, paths or commit hashes.
 
 ### Tickets for rows without one

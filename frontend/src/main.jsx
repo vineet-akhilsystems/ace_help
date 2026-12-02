@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {total, validation, tagTask, adjustLongDay, ticketlessRows, applyTicketLinks, ticketOptions} from './plan';
 import {api, streamEvents} from './api';
-import {agentPayload, mergeIncomingDraft, newDrafts, readStored, writeStored} from './agent';
+import {agentPayload, daysInUse, mergeIncomingDraft, newDrafts, readStored, writeStored, reviewFromSearch, reviewAction} from './agent';
 import {TaskApp} from './tasks';
 import {Dashboard} from './dashboard';
 import {TicketIdeas} from './ticket-ideas';
@@ -11,10 +11,11 @@ import {Settings} from './settings.jsx';
 import {AceActivity} from './ace-activity';
 import {Welcome} from './welcome';
 import {PageHeader, Stepper, TopBar} from './layout';
-import {updateNote, versionLine, visibleModes} from './settings';
+import {versionLine, visibleModes} from './settings';
+import {WHATS_NEW, entryKey, pollPath, updateMessage} from './whats-new';
 import './style.css';
 
-function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
+function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse}) {
   const [date, setDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [range, setRange] = useState(false);
@@ -50,7 +51,8 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
   const recorder = useRef(null), recordingTimer = useRef(null), streams = useRef(null), streamFeedRef = useRef(null);
   const pendingDraft = useRef(null);
   useEffect(() => {
-    api('/health').then(h => {setHealth(h); setDate(h.today); setToDate(h.today);}).catch(e => setError(e.message));
+    // Only fill dates nothing set yet: a review opened by the daily watcher may already have picked its day.
+    api('/health').then(h => {setHealth(h); setDate(d => d || h.today); setToDate(t => t || h.today);}).catch(e => setError(e.message));
   }, []);
   // The AI helpers here (again after Settings, where one may have been installed or picked first).
   useEffect(() => {
@@ -77,13 +79,41 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt}) {
   // "Fill this day" on the dashboard: open that date in single-day mode, unless a fill is already under way.
   useEffect(() => {
     if (!jump) return;
-    if (fillAttempted || busy || recording) {
-      setError(`Finish or reload the current fill before switching to ${jump.date}.`);
+    if (!jump.review) {
+      if (fillAttempted || busy || recording) {
+        setError(`Finish or reload the current fill before switching to ${jump.date}.`);
+        return;
+      }
+      setRange(false); setDate(jump.date); setError('');
       return;
     }
-    setRange(false); setDate(jump.date); setError('');
+    // Opened by the daily watcher: switch to that day and show its stored draft, unless switching would wipe edits
+    // or stop running work; then keep the current view and offer the draft (Load switches the date itself).
+    const action = reviewAction({edited, busy: !!(busy || isStreamingPlan || fillAttempted || recording)});
+    if (action === 'load') {setRange(false); setDate(jump.date); setToDate(t => t || jump.date); setError('');}
+    let active = true;
+    (async () => {
+      try {
+        const [draft, list] = await Promise.all([api(`/agent/drafts/${jump.date}`), api('/agent/drafts').catch(() => [])]);
+        if (!active) return;
+        const createdAt = (Array.isArray(list) ? list : []).find(d => d.date === draft.date)?.createdAt ?? null;
+        if (action === 'load') {
+          setPlans(current => mergeIncomingDraft(current, draft, false).plans);
+          markSeen(draft.date, createdAt);
+        } else {
+          setDraftNotice({draft, createdAt, text:`A new draft from your agent for ${draft.date} is ready. Load it?`});
+        }
+      } catch (_) { /* No stored draft for that day (404): nothing to show. */ }
+    })();
+    return () => {active = false;};
   }, [jump]);
   useEffect(() => {setConfirmed(false);}, [plans]);
+  // Tell Root the days the user changed or is acting on, so the page poll asks auto-fill to leave only those alone
+  // (a plan that is only loaded, like the morning review, is still filled at 10:30).
+  useEffect(() => {
+    onDaysInUse?.(daysInUse({plans, edited, filling: String(busy || '').startsWith('Filling') || fillAttempted, recording,
+      drafting: isStreamingPlan, viewDays: range ? days : [date], results, savedDays}));
+  }, [plans, edited, busy, fillAttempted, recording, isStreamingPlan, date, toDate, range, results, savedDays]);
   // A plan belongs to the date/range it was built for. If the date changes,
   // drop the stale plan so the preview can never show a different date's tasks.
   useEffect(() => {
@@ -616,7 +646,8 @@ function Root() {
   const [linked, setLinked] = useState(null);
   const [settingsAt, setSettingsAt] = useState(0);
   const [setup, setSetup] = useState(null);  // {configured, hiddenTabs} from /settings
-  const [updated, setUpdated] = useState(null);
+  const [updated, setUpdated] = useState(null);  // {text, titles, hasNew} after an update
+  const daysInUseRef = useRef([]);  // the dates the user changed or is acting on in Timesheet, sent with the page poll
   const [version, setVersion] = useState(null);  // {number, date, commit, note} from /health
   const [online, setOnline] = useState(navigator.onLine);
   // ACE and the AI helpers need the internet: say so as soon as Windows reports the connection gone.
@@ -630,12 +661,41 @@ function Root() {
   // After the app updated itself, say so once.
   useEffect(() => {
     api('/health').then(h => {
-      let seen = null;
-      try { seen = localStorage.getItem('ace-seen-version'); localStorage.setItem('ace-seen-version', h.version?.commit || ''); } catch { /* private window */ }
-      setUpdated(updateNote(h.version, seen));
+      let seen = null, seenKey = '';
+      try {
+        seen = localStorage.getItem('ace-seen-version'); localStorage.setItem('ace-seen-version', h.version?.commit || '');
+        seenKey = localStorage.getItem('ace-seen-whats-new') || '';
+        if (WHATS_NEW[0]) localStorage.setItem('ace-seen-whats-new', entryKey(WHATS_NEW[0]));
+      } catch { /* private window */ }
+      setUpdated(updateMessage(h.version, seen, seenKey));
       setVersion(h.version || null);
     }).catch(() => {});
   }, []);
+  // The daily watcher opens the page at /?review=DAY, or (page already open) /health reports pendingReview.
+  const configured = !!setup?.configured;
+  const reviewDay = day => {setJump({date: day, at: Date.now(), review: true}); setMode('timesheet');};
+  useEffect(() => {
+    if (!configured) return;
+    const day = reviewFromSearch(location.search);
+    if (day) {
+      reviewDay(day);
+      try {history.replaceState(null, '', location.pathname);} catch { /* ignore */ }
+    }
+    let active = true;
+    // Polled while the tab is hidden too: a page in a background tab is still open, so the watcher must not
+    // open a second one.
+    const check = async () => {
+      try {
+        const h = await api(pollPath(daysInUseRef.current));
+        if (!active || !h.pendingReview) return;
+        reviewDay(h.pendingReview);
+        await api('/review/seen', {day: h.pendingReview});
+      } catch (_) { /* Older servers have no pendingReview; try again later. */ }
+    };
+    check();
+    const timer = setInterval(check, 15000);
+    return () => {active = false; clearInterval(timer);};
+  }, [configured]);
   if (!setup) return <div className="boot" aria-label="Loading ACE Assistant"><span className="logo">a.</span></div>;
   if (!setup.configured) return <Welcome version={versionLine(version)} onDone={s => {setSetup(s); setMode('dashboard'); setSettingsAt(Date.now());}}/>;
   // All screens stay mounted so switching never discards a plan or an open fill.
@@ -648,7 +708,7 @@ function Root() {
   const ticketsLinked = (result, back) => {setLinked({...result, at: Date.now()}); if (back) setMode('timesheet');};
   return <>
     <div hidden={mode!=='dashboard'}><Dashboard modeSwitch={modeSwitch} onFillDay={fillDay} active={mode==='dashboard'}/></div>
-    <div hidden={mode!=='timesheet'}><App modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets} settingsAt={settingsAt}/></div>
+    <div hidden={mode!=='timesheet'}><App onDaysInUse={d => {daysInUseRef.current = d;}} modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='ideas'}><TicketIdeas modeSwitch={modeSwitch} onDraft={draftIdeas}/></div>
     <div hidden={mode!=='tasks'}><TaskApp modeSwitch={modeSwitch} ideaNotes={ideaNotes} ticketJob={ticketJob} onLinked={ticketsLinked} settingsAt={settingsAt}/></div>
     <div hidden={mode!=='assign'}><TicketAssign modeSwitch={modeSwitch}/></div>
@@ -658,7 +718,11 @@ function Root() {
       <b>You're offline.</b> ACE and the AI helpers need the internet. Your work here is kept; try again when you're connected.
     </div>}
     {updated && <div role="status" className="update-note">
-      <span><b>ACE Assistant was updated.</b> {updated}</span>
+      <span>{updated.hasNew ? <><b>{updated.text}</b> {updated.titles.join(', ')}</> : <><b>ACE Assistant was updated.</b> {updated.text}</>}</span>
+      {updated.hasNew && <button onClick={() => {
+        setUpdated(null); setMode('settings');
+        setTimeout(() => document.getElementById('settings-whatsnew')?.scrollIntoView({behavior: 'smooth', block: 'start'}), 100);
+      }}>See what's new</button>}
       <button className="ghost" onClick={() => setUpdated(null)}>OK</button>
     </div>}
   </>;

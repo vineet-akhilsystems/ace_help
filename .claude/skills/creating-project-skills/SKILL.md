@@ -37,5 +37,6 @@ hits, then list the skill in CLAUDE.md if it covers a core workflow.
 ## Current skills
 
 creating-ace-tickets, driving-ace-portal, verifying-ace-app, debugging-ace-fills, testing-agent-drafts,
-testing-voice-transcription, optimizing-agent-prompts, extending-ace-assistant, creating-project-skills.
+testing-voice-transcription, optimizing-agent-prompts, extending-ace-assistant, creating-project-skills,
+testing-daily-watch.
 Update this list when adding one.

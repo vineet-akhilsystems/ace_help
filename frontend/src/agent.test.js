@@ -1,5 +1,5 @@
-import {describe, expect, test} from 'vitest';
-import {agentPayload, mergeIncomingDraft, newDrafts} from './agent';
+import {describe, expect, it, test} from 'vitest';
+import {agentPayload, mergeIncomingDraft, newDrafts, reviewFromSearch, reviewAction, daysInUse} from './agent';
 
 const base = {date:'2026-10-26', toDate:'2026-10-28', notes:'met Yash', perDay:{'2026-10-27':'demo'}, agent:'claude'};
 
@@ -42,4 +42,57 @@ describe('mergeIncomingDraft', () => {
 
 test('single-day run keeps typed notes even if per-day mode was left on', () => {
   expect(agentPayload({...base, range:false, perDayMode:true}).notes).toBe('met Yash');
+});
+
+describe('reviewFromSearch', () => {
+  test('reads a date', () => expect(reviewFromSearch('?review=2026-12-01')).toBe('2026-12-01'));
+  test('ignores anything else', () => {
+    expect(reviewFromSearch('?review=x')).toBeNull();
+    expect(reviewFromSearch('')).toBeNull();
+  });
+});
+
+describe('reviewAction', () => {
+  test('loads when nothing is in the way', () => {
+    expect(reviewAction({edited:{}, busy:false})).toBe('load');
+    expect(reviewAction({edited:{'2026-12-01':false}, busy:false})).toBe('load');
+  });
+  test('offers when any day in view has edits, not only the review day', () => {
+    expect(reviewAction({edited:{'2026-12-01':true}, busy:false})).toBe('offer');
+    expect(reviewAction({edited:{'2026-11-30':true, '2026-12-01':false}, busy:false})).toBe('offer');
+  });
+  test('offers while a fill or draft is running', () => {
+    expect(reviewAction({edited:{}, busy:true})).toBe('offer');
+  });
+});
+
+describe('daysInUse', () => {
+  const plans = [{date: '2026-12-01'}, {date: '2026-11-30'}];
+  it('reports nothing for a plan that is only loaded, such as the morning review', () => {
+    expect(daysInUse({plans, edited: {}, viewDays: ['2026-12-01']})).toEqual([]);
+    expect(daysInUse({plans, edited: {'2026-12-01': false}})).toEqual([]);
+  });
+  it('reports the days whose rows or descriptions were edited', () => {
+    expect(daysInUse({plans, edited: {'2026-12-01': true}})).toEqual(['2026-12-01']);
+  });
+  it('reports every planned day while a fill runs or waits to be resumed', () => {
+    expect(daysInUse({plans, filling: true})).toEqual(['2026-11-30', '2026-12-01']);
+  });
+  it('reports the days in view while a recording or a draft run is going, even with no plan yet', () => {
+    expect(daysInUse({plans: [], recording: true, viewDays: ['2026-12-01']})).toEqual(['2026-12-01']);
+    expect(daysInUse({plans: [], drafting: true, viewDays: ['2026-11-28', '2026-11-30']})).toEqual(['2026-11-28', '2026-11-30']);
+  });
+  it('drops days already saved in ACE, so a day the user filled is not reported as still open', () => {
+    const results = {days: [{date: '2026-12-01', status: 'saved'}, {date: '2026-11-30', status: 'filled'}]};
+    expect(daysInUse({plans, edited: {'2026-12-01': true, '2026-11-30': true}, filling: true, results}))
+      .toEqual(['2026-11-30']);
+    expect(daysInUse({plans, filling: true, results, savedDays: {'2026-11-30': {status: 'filled'}}}))
+      .toEqual([]);  // saved by the user in ACE after the fill
+    expect(daysInUse({plans, filling: true, results: {days: [{date: '2026-12-01', status: 'skipped'}]}}))
+      .toEqual(['2026-11-30']);
+  });
+  it('lists each day once', () => {
+    expect(daysInUse({plans, edited: {'2026-12-01': true}, filling: true, recording: true, viewDays: ['2026-12-01']}))
+      .toEqual(['2026-11-30', '2026-12-01']);
+  });
 });

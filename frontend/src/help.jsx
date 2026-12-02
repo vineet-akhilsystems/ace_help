@@ -8,7 +8,7 @@ const DAILY = [
   ['See it on the Dashboard.', 'Green days are saved in ACE. Red or amber days still need work.'],
 ];
 const GOOD_TO_KNOW = [
-  'Nothing is saved in ACE until you press Fill (or Create selected for tickets).',
+  'Nothing is saved in ACE until you press Fill (or Create selected for tickets), unless you switch on filling by 10:30 in Settings.',
   'While the app works in ACE, a bar at the bottom right says what it is doing; press Stop to end it after the current day or ticket.',
   'Your login and choices stay on this computer. Change them any time in Settings.',
   'The app updates itself; you will see a short note when it has.',

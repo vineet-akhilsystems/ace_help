@@ -6,8 +6,9 @@
 3. Start the server, open the browser, and put an icon by the clock with Open and Quit.
 4. While it runs, check for a newer version (10 minutes after start, then every hour). When one is waiting and the
    app is idle, stop and start a fresh launcher with --after-update, which gets and builds it like a normal start.
-5. Once a day, an hour into the user's shift, check the last working day in ACE and show a tray reminder when it is
-   not filled (Settings: "Remind me…").
+5. Every few minutes, the daily watcher drafts a day's timesheet near the end of the shift (and catches up on days
+   missed) and tells the user by a message; it also keeps the start-at-sign-in entry in step with the setting.
+   A start with --background (used at sign-in) stays quiet: no browser opens.
 Everything printed goes to runtime/app.log; a failure shows a message that points there.
 """
 import json
@@ -18,10 +19,14 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from datetime import date, datetime, timedelta
+from datetime import datetime, time as day_time
 from pathlib import Path
 
-from backend.config import NO_WINDOW, ROOT, RUNTIME, setting
+from backend import autostart, notify
+from backend.app_rules import clock, day_start, lunch_time, record_day_start, today_ist
+from backend.config import NO_WINDOW, ROOT, RUNTIME, setting, timesheet_autosave
+from backend.daily_watch import (FIRST_TICK, STATE_FILE, TICK, BackendClient, fill_overdue, load_state, message,
+                                 reconcile, review_day, run_once, save_state)
 
 HOST = '127.0.0.1'
 ICON = ROOT / 'assets' / 'ace.ico'
@@ -38,11 +43,6 @@ FAILED_FILE = RUNTIME / 'self_update.json'  # {"failedTarget": <origin/main sha>
 MUTEX_NAME = 'Local\\ACEAssistantLauncher'
 ERROR_ALREADY_EXISTS = 183
 RESTART = False  # set by watch_updates: main() starts a fresh launcher once the server has stopped
-REMINDER_FILE = RUNTIME / 'reminder.json'  # {"day": the date a reminder check last completed}
-REMINDER_EVERY = 900  # seconds between reminder checks
-REMINDER_TRIES = 4  # ACE checks per day before giving up (ACE down, login wrong)
-NOT_FILLED = {'missing': "isn't filled in ACE yet", 'partial': 'is only partly filled in ACE',
-              'failed': 'could not be filled in ACE'}
 
 
 def note(text: str) -> None:
@@ -216,71 +216,81 @@ def watch_updates(server, url: str, icon_holder: dict, pause=wait_while_serving)
             return
 
 
-def last_working_day(today: date) -> date:
-    from backend.app_rules import is_working_day
-    day = today - timedelta(days=1)
-    while not is_working_day(day):
-        day -= timedelta(days=1)
-    return day
-
-
-def reminder_due(now: datetime, shift: str, checked_day: str | None) -> bool:
-    """Once a day, from an hour into the shift (10:00 for the 9 am shift, 11:00 for the 10 am shift)."""
-    return checked_day != now.date().isoformat() and now.hour >= (10 if shift.strip() == '9' else 11)
-
-
-def reminder_text(day: date, status: str | None) -> str | None:
-    phrase = NOT_FILLED.get(status or '')
-    return f'{day:%a %d %b} {phrase}. Open ACE Assistant and draft it in the Timesheet tab.' if phrase else None
-
-
-def reminder_wanted() -> bool:
+def daily_wanted() -> bool:
     signed_in = setting('ACE_USERNAME', legacy='USERNAME') and setting('ACE_PASSWORD', legacy='PASSWORD')
     return bool(signed_in) and setting('ACE_REMINDER', '1').strip().lower() not in ('0', 'false', 'no', 'off')
 
 
-def checked_day() -> str | None:
+def auto_fill_at() -> day_time:
     try:
-        return json.loads(REMINDER_FILE.read_text(encoding='utf-8')).get('day')
-    except (OSError, ValueError, AttributeError):
-        return None
+        return day_time.fromisoformat(setting('ACE_AUTO_FILL_AT', '10:30').strip())
+    except ValueError:
+        return day_time(10, 30)
 
 
-def check_day(url: str, day: date) -> dict | None:
-    """The app's own ACE check of one day (POST /status/check-day); None when ACE is busy or cannot be read."""
-    request = urllib.request.Request(url + '/status/check-day', data=json.dumps({'day': day.isoformat()}).encode(),
-                                     headers={'Content-Type': 'application/json', 'X-ACE-Client': '1'})
+def auto_fill_wanted() -> bool:
+    from backend import app_settings  # here, not at the top: the launcher starts before the splash installs packages
+    return app_settings.auto_fill_on() and timesheet_autosave()  # a fill nobody saves would only leave rows open in an ACE tab
+
+
+def log_watch(text: str) -> None:
+    print(f'{datetime.now():%Y-%m-%d %H:%M:%S} [daily-watch] {text}', flush=True)
+
+
+def watch_tick(url: str, icon_holder: dict, now, client, open_url, send) -> None:
     try:
-        with urllib.request.urlopen(request, timeout=180) as response:
-            return json.loads(response.read())
-    except (OSError, ValueError):
-        return None
-
-
-def watch_reminders(server, url: str, icon_holder: dict, pause=wait_while_serving, now=datetime.now,
-                    check=check_day) -> None:
-    """Tray reminder when the last working day is not filled in ACE: checked once a day, quietly."""
-    tries = {}
-    while pause(server, REMINDER_EVERY):
-        current = now()
-        today = current.date().isoformat()
-        if not reminder_wanted() or not reminder_due(current, setting('ACE_SHIFT', '10'), checked_day()):
-            continue
-        if tries.get(today, 0) >= REMINDER_TRIES:
-            continue
-        tries[today] = tries.get(today, 0) + 1
-        day = last_working_day(current.date())
-        result = check(url, day)
-        if result is None:
-            continue  # ACE busy or unreachable: try again later today
-        REMINDER_FILE.write_text(json.dumps({'day': today}), encoding='utf-8')
-        text = reminder_text(day, result.get('status'))
-        icon = icon_holder.get('icon')
-        if text and icon:
+        record_day_start(now())
+    except Exception as exc:  # a missing start time only means the usual start is used
+        log_watch(f'could not record the day start: {exc!r}')
+    wanted = daily_wanted()
+    try:
+        # An entry from another folder or an older version is rewritten, not just left because it exists.
+        if (not autostart.is_current()) if wanted else autostart.is_enabled():
+            autostart.sync(wanted)
+    except OSError as exc:
+        log_watch(f'could not update start at sign-in: {exc!r}')
+    if not wanted:
+        return
+    today = today_ist()
+    state = load_state(STATE_FILE)
+    outcomes = []
+    try:
+        outcomes = run_once(client, now(), today, clock(day_start(today)), state,
+                            setting('AGENT_DEFAULT', 'antigravity'), setting('ACE_DAILY_WATCH_AT'),
+                            lunch_time() is not None)
+        if auto_fill_wanted():
             try:
-                icon.notify(text, TITLE)
-            except Exception as exc:  # the message is only a courtesy
-                note(f'could not show the reminder: {exc!r}')
+                outcomes += fill_overdue(client, now(), today, state, auto_fill_at())
+            except Exception as exc:  # the drafted days are still reported
+                log_watch(f'auto-fill failed: {exc!r}')
+    finally:  # keep the tries and done days counted before a failure
+        save_state(STATE_FILE, state, today)
+    outcomes = reconcile(outcomes)
+    if not outcomes:
+        return
+    log_watch(', '.join(f'{o.day.isoformat()} {o.kind}' for o in outcomes))
+    text = message(outcomes)
+    if text:
+        send(text, TITLE, icon_holder.get('icon'))
+    day = review_day(outcomes)
+    if day:
+        if client.page_open():
+            client.review(day)
+        else:
+            open_url(f'{url}/?review={day.isoformat()}')
+
+
+def watch_daily(server, url: str, icon_holder: dict, pause=wait_while_serving, now=datetime.now, client=None,
+                open_url=webbrowser.open, send=notify.send) -> None:
+    """Drafts the day's timesheet near the end of the shift and tells the user; one bad tick never stops it."""
+    client = client or BackendClient(url)
+    delay = FIRST_TICK
+    while pause(server, delay):
+        delay = TICK
+        try:
+            watch_tick(url, icon_holder, now, client, open_url, send)
+        except Exception as exc:  # the watcher must keep going
+            log_watch(f'tick failed: {exc!r}')
 
 
 def running_url() -> str | None:
@@ -412,7 +422,7 @@ def serve(open_browser: bool = True, notice: str | None = None, watch: bool = Fa
     threading.Thread(target=tray, daemon=True).start()
     if watch:
         threading.Thread(target=watch_updates, args=(server, url, icon_holder), daemon=True).start()
-        threading.Thread(target=watch_reminders, args=(server, url, icon_holder), daemon=True).start()
+        threading.Thread(target=watch_daily, args=(server, url, icon_holder), daemon=True).start()
     try:
         server.run()
     finally:
@@ -435,24 +445,26 @@ def serve(open_browser: bool = True, notice: str | None = None, watch: bool = Fa
 
 def main() -> None:
     RUNTIME.mkdir(exist_ok=True)
+    os.chdir(ROOT)
     # pythonw has no console: keep everything printed (uvicorn, errors) in a log file.
     sys.stdout = sys.stderr = LOG.open('a', encoding='utf-8', buffering=1)
     after_update = '--after-update' in sys.argv[1:]
+    background = '--background' in sys.argv[1:]
     # One launcher at a time. After an update the old one may still be exiting, so wait for it a little.
     mutex = acquire_mutex(wait_seconds=30 if after_update else 0)
     if not mutex:
         url = running_url()
         if url:
-            if not after_update:
+            if not (after_update or background):
                 webbrowser.open(url)
-        elif not after_update:
+        elif not (after_update or background):
             show_info(BUSY_STARTING_MESSAGE)
         else:
             note('another launcher is still running; this one stops')
         return
     url = running_url()
     if url:
-        if not after_update:
+        if not (after_update or background):
             webbrowser.open(url)
         return
     before = git('rev-parse', 'HEAD')[1] if after_update else ''
@@ -478,7 +490,7 @@ def main() -> None:
         show_error('ACE Assistant could not install its latest version.')
         return
     try:
-        serve(open_browser=not after_update, notice=notice, watch=True)
+        serve(open_browser=not (after_update or background), notice=notice, watch=True)
     except Exception as exc:
         print(f'[launcher] {exc!r}')
         show_error(f'ACE Assistant stopped unexpectedly ({exc}).')

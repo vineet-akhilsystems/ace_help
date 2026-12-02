@@ -25,9 +25,12 @@ def test_local_only_requests(monkeypatch):
 def test_health_reports_the_shift_window(monkeypatch):
     with TestClient(app) as client:
         monkeypatch.setenv('ACE_SHIFT', '10')
-        assert client.get('/health').json()['shift'] == {'start': '09:45', 'earliest': '09:45', 'latest': '10:00'}
+        assert client.get('/health').json()['shift'] == {'start': '09:45', 'earliest': '09:45', 'latest': '10:00', 'lunch': None}
         monkeypatch.setenv('ACE_SHIFT', '9')
-        assert client.get('/health').json()['shift'] == {'start': '08:45', 'earliest': '08:45', 'latest': '09:00'}
+        monkeypatch.setenv('ACE_LUNCH', '13:15')
+        assert client.get('/health').json()['shift']['lunch'] == '13:15'
+        monkeypatch.delenv('ACE_LUNCH')
+        assert client.get('/health').json()['shift'] == {'start': '08:45', 'earliest': '08:45', 'latest': '09:00', 'lunch': None}
 
 
 class FakeLock:
@@ -112,6 +115,21 @@ def test_health_reports_busy(monkeypatch):
         main.agent_session.lock.held = False
         health = client.get('/health').json()
         assert health['busy'] is False and health['status'] == 'ok' and 'saveEnabled' in health
+
+
+def test_an_in_use_auto_fill_answer_leaves_the_app_idle(monkeypatch):
+    """The launcher's /fill/auto ticks are background polls: they never hold off a self-update."""
+    from datetime import date
+    main = quiet_app(monkeypatch)
+    monkeypatch.setattr(main, 'today_ist', lambda: date(2026, 12, 2))
+    monkeypatch.setattr(main, 'timesheet_autosave', lambda: True)
+    monkeypatch.setattr(main.app_settings, 'auto_fill_on', lambda: True)
+    monkeypatch.setattr(main, 'last_page_day', None)
+    with TestClient(app) as client:
+        client.get('/health?page=1&day=2026-12-01')
+        answer = client.post('/fill/auto', json={'day': '2026-12-01'}, headers=HEADERS).json()
+        assert answer['status'] == 'in_use'
+        assert client.get('/health').json()['busy'] is False
 
 
 def test_health_is_busy_while_an_ace_tab_is_open(monkeypatch):
