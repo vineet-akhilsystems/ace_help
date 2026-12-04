@@ -150,22 +150,11 @@ export function Settings({modeSwitch, onSaved}) {
           {LUNCH_OPTIONS.map(v => <option key={v} value={v}>{v === 'off' ? 'No lunch break' : v}</option>)}
         </select>
         <small>A 60-minute gap in your timesheet. You still get 9 hours of work rows.</small>
-        <p className="dash-muted"><b>Your timesheet rows in ACE</b></p>
-        <div className="settings-grid">
-          <label>Name of Client<input list="settings-clients" value={form.tsClient}
-            onChange={e => set({tsClient: e.target.value})}/></label>
-          <label>Module<input list="settings-modules" value={form.tsModule}
-            onChange={e => set({tsModule: e.target.value})}/></label>
-          <label>Task Name<select value={form.tsTaskName} onChange={e => set({tsTaskName: e.target.value})}>
-            {(settings.taskNames || [form.tsTaskName]).map(n => <option key={n} value={n}>{n}</option>)}
-          </select></label>
-        </div>
-        <datalist id="settings-clients">{[...new Set(settings.clients || [])].map(c => <option key={c} value={c.trim()}/>)}</datalist>
-        <datalist id="settings-modules">{[...new Set(settings.modules || [])].map(m => <option key={m} value={m.trim()}/>)}</datalist>
-        <small>Every row starts with these; you can change the Task Name of a row before filling.</small>
+        <p className="dash-muted"><b>Client and module</b></p>
+        <small>Each timesheet row gets its own client and module, taken from its ticket or from what the work says. You can change them on each row before filling.</small>
         {!settings.clients?.length && <div className="pick-tools">
           <button disabled={!!busy || !settings.configured} onClick={loadLists}>Load lists from ACE</button>
-          <small>{settings.configured ? 'Reads the client and module names from ACE once, so you can pick yours.'
+          <small>{settings.configured ? 'Reads the client and module names from ACE once, so each row can offer them.'
             : 'Save your ACE login first, then load the client and module lists.'}</small>
         </div>}
         <label className="check settings-source">

@@ -480,6 +480,20 @@ def test_timesheet_ticket_drafts_use_the_persons_client_and_module(monkeypatch):
     assert (task['client'], task['module'], task['warnings']) == ('Akhil HR', 'Recruitment', [])
 
 
+def test_timesheet_ticket_drafts_use_each_rows_client_and_module():
+    from datetime import date
+    form = {'options': {**ACE_FORM['options'], 'client_name': [{'text': 'Augastam (New Product) '},
+                                                               {'text': 'Care Aurangabad'}],
+                        'module': [{'text': 'Augastam ai'}, {'text': 'Laboratory'}]}}
+    days = [app_tasks.TimesheetDay(date=date(2026, 10, 27), tasks=[
+        app_tasks.TimesheetRow(index=0, description='I fixed the lab report layout for Care Aurangabad.', minutes=120,
+                               client='care aurangabad', module='Laboratory'),
+        app_tasks.TimesheetRow(index=1, description='I worked on the chatbot prompts for our own product.', minutes=60)])]
+    first, second = app_tasks.ticket_drafts_for_timesheet(days, form, date(2026, 10, 28))
+    assert (first['client'], first['module'], first['warnings']) == ('Care Aurangabad', 'Laboratory', [])
+    assert (second['client'], second['module']) == ('Augastam (New Product) ', 'Augastam ai')
+
+
 def test_task_options_give_own_work_defaults(monkeypatch):
     import backend.main as main
     monkeypatch.setattr(main, 'load_form', lambda: FORM)

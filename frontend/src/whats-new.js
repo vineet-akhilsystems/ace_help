@@ -3,6 +3,11 @@
 import {updateNote} from './settings';
 
 export const WHATS_NEW = [
+  {date: '2026-12-04', title: 'A client for each timesheet row', items: [
+    'Each row in your plan now has its own client and module, so one day can cover work for several clients.',
+    'A row with a ticket takes the ticket\'s client; other rows take the client their description names, and you can change it before filling.',
+    'The single client, module and task name in Settings are gone.',
+  ]},
   {date: '2026-12-02', title: 'Timesheets that fill themselves', items: [
     'After your day ends the app drafts your timesheet, and in the morning it checks the days you missed, then sends a notification that opens the day.',
     'You can set your own start time, or start from when your PC is switched on.',

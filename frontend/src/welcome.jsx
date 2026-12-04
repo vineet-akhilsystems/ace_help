@@ -17,7 +17,7 @@ export function Welcome({onDone, version = ''}) {
   useEffect(() => {
     api('/settings').then(s => { setSettings(s); setForm(formFrom(s)); }).catch(e => setError(e.message));
   }, []);
-  // The client and module lists come from ACE: read them once the login works.
+  // The client and module lists the timesheet rows offer come from ACE: read them once the login works.
   useEffect(() => {
     if (step === 1 && settings && !settings.clients?.length) loadLists();
   }, [step]);  // eslint-disable-line react-hooks/exhaustive-deps
@@ -50,7 +50,7 @@ export function Welcome({onDone, version = ''}) {
     try {
       await api('/task-options/refresh', {});
       setSettings(await api('/settings'));
-    } catch (e) { setError(`Could not read the lists from ACE: ${e.message} You can type your client and module instead.`); }
+    } catch (e) { setError(`Could not read the lists from ACE: ${e.message} You can load them later in Settings; until then, type a row's client and module yourself.`); }
     finally { setBusy(''); }
   }
 
@@ -104,17 +104,6 @@ export function Welcome({onDone, version = ''}) {
           {LUNCH_OPTIONS.map(v => <option key={v} value={v}>{v === 'off' ? 'No lunch break' : v}</option>)}
         </select>
         <small>A 60-minute gap in your timesheet. You still get 9 hours of work rows.</small>
-        <p><b>What your timesheet rows say in ACE</b></p>
-        <div className="settings-grid">
-          <label>Name of Client<input list="welcome-clients" value={form.tsClient} onChange={e => set({tsClient: e.target.value})}/></label>
-          <label>Module<input list="welcome-modules" value={form.tsModule} onChange={e => set({tsModule: e.target.value})}/></label>
-          <label>Usual task<select value={form.tsTaskName} onChange={e => set({tsTaskName: e.target.value})}>
-            {(settings.taskNames || [form.tsTaskName]).map(n => <option key={n} value={n}>{n}</option>)}
-          </select></label>
-        </div>
-        <datalist id="welcome-clients">{[...new Set(settings.clients || [])].map(c => <option key={c} value={c.trim()}/>)}</datalist>
-        <datalist id="welcome-modules">{[...new Set(settings.modules || [])].map(m => <option key={m} value={m.trim()}/>)}</datalist>
-        <small>Pick the client and module you write your timesheet against in ACE. Not sure? Ask your manager; you can change it later.</small>
         <label className="check settings-source">
           <input type="checkbox" checked={!!form.autoSave} onChange={e => set({autoSave: e.target.checked})}/>
           <span><b>Save my timesheet in ACE for me</b><br/><small>After filling, the app checks every row and clicks Save in ACE.

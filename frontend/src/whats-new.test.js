@@ -4,10 +4,10 @@ import {WHATS_NEW, entryKey, newEntries, pollPath, updateMessage} from './whats-
 const list = [{date: '2026-12-02', title: 'B', items: ['b']}, {date: '2026-11-20', title: 'A', items: ['a']}];
 
 describe('WHATS_NEW', () => {
-  it('is newest first, starts with the auto-fill release and has no version numbers', () => {
-    expect(WHATS_NEW[0].date).toBe('2026-12-02');
-    expect(WHATS_NEW[0].title).toBe('Timesheets that fill themselves');
-    expect(WHATS_NEW[0].items).toHaveLength(5);
+  it('is newest first, starts with the client-per-row release and has no version numbers', () => {
+    expect(WHATS_NEW[0].date).toBe('2026-12-04');
+    expect(WHATS_NEW[0].title).toBe('A client for each timesheet row');
+    expect(WHATS_NEW[1].title).toBe('Timesheets that fill themselves');
     const dates = WHATS_NEW.map(e => e.date);
     expect([...dates].sort().reverse()).toEqual(dates);
     expect(JSON.stringify(WHATS_NEW)).not.toMatch(/\b1\.\d+\b/);

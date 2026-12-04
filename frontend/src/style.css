@@ -600,6 +600,32 @@ input[type=date], input[type=time], select {
   font-weight: 700;
 }
 
+.task-ace-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.task-ace-fields label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #859080;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.task-ace-fields input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
 .task textarea {
   width: 100%;
   min-height: 58px;

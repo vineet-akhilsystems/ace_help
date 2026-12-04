@@ -517,7 +517,8 @@ class Timesheets:
                         "rows => rows.filter(r => r.querySelector('td') && !r.querySelector('th')).map(r => Array.from(r.children).map(c => c.innerText.trim()))")
                     for cells in rows:
                         if len(cells) >= 10 and re.fullmatch(r'ASPL-\d{5,8}', cells[0]):
-                            t = Ticket(ticket=cells[0], module=cells[2], taskType=cells[3], status=cells[6], description=cells[9])
+                            t = Ticket(ticket=cells[0], client=cells[1], module=cells[2], taskType=cells[3], status=cells[6],
+                                       description=cells[9])
                             if t.ticket not in tickets_by_id or t.status.lower() == 'open':
                                 tickets_by_id[t.ticket] = t
 

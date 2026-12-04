@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {total, validation, tagTask, adjustLongDay, ticketlessRows, applyTicketLinks, ticketOptions} from './plan';
+import {total, validation, tagTask, adjustLongDay, ticketlessRows, applyTicketLinks, ticketOptions, aceFieldIssues} from './plan';
 import {api, streamEvents} from './api';
 import {agentPayload, daysInUse, mergeIncomingDraft, newDrafts, readStored, writeStored, reviewFromSearch, reviewAction} from './agent';
 import {TaskApp} from './tasks';
@@ -46,8 +46,8 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse
   const [agentRunning, setAgentRunning] = useState(false);
   const [draftNotice, setDraftNotice] = useState(null);
   const [linkNotice, setLinkNotice] = useState('');
-  // Your own ACE timesheet fields from Settings (the developer values until they load).
-  const [aceFields, setAceFields] = useState({module:'Augastam ai', taskName:'New Requirement', taskNames:[]});
+  // ACE's task names and client and module lists (GET /settings), offered on each row.
+  const [aceFields, setAceFields] = useState({taskNames:[], clients:[], modules:[]});
   const recorder = useRef(null), recordingTimer = useRef(null), streams = useRef(null), streamFeedRef = useRef(null);
   const pendingDraft = useRef(null);
   useEffect(() => {
@@ -68,8 +68,8 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse
   }, [settingsAt]);
   useEffect(() => {
     // An older backend sends none of these: keep the current values.
-    api('/settings').then(s => setAceFields(f => ({module:s.tsModule || f.module, taskName:s.tsTaskName || f.taskName,
-      taskNames:s.taskNames || f.taskNames})))
+    api('/settings').then(s => setAceFields(f => ({taskNames:s.taskNames || f.taskNames,
+      clients:[...new Set((s.clients || []).map(c => c.trim()))], modules:[...new Set((s.modules || []).map(m => m.trim()))]})))
       .catch(() => {});
   }, [settingsAt]);
   useEffect(() => {
@@ -189,7 +189,8 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse
   }, [results, savedDays, busy]);
   const shift = health?.shift;
   const toMinutes = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
-  const issues = validation(plans, shift ? [toMinutes(shift.earliest), toMinutes(shift.latest)] : undefined);
+  const issues = [...validation(plans, shift ? [toMinutes(shift.earliest), toMinutes(shift.latest)] : undefined),
+    ...aceFieldIssues(plans, aceFields)];
   const untagged = ticketlessRows(plans);
   const untaggedCount = untagged.reduce((n, d) => n + d.tasks.length, 0);
   const adjustableDays = plans.filter(p => adjustLongDay(p) !== p);
@@ -367,7 +368,7 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse
           {range && !perDayMode && <p className="hint">These notes will be repeated on each working day. Review every date before filling.</p>}
 
           <div className="plan-action">
-            <span>Tasks are <b>{aceFields.taskName}</b> · {aceFields.module}</span>
+            <span>Each row gets its own client: from its ticket, or from what the work says</span>
             <div className="plan-buttons">
               <button className="ghost" disabled={locked || ticketLoading} onClick={loadTickets} title="Refresh your assigned tickets from ACE">
                 {ticketLoading?'Loading tickets from ACE…':tickets.length?`Tickets loaded (${tickets.length}) · Refresh`:'Retry loading tickets'}
@@ -500,6 +501,8 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse
               </div>
             )}
 
+            <datalist id="ace-clients">{aceFields.clients.map(c => <option key={c} value={c}/>)}</datalist>
+            <datalist id="ace-modules">{aceFields.modules.map(m => <option key={m} value={m}/>)}</datalist>
             <div className="plans-scroll-area">
               {plans.map((p,di)=>(
                 <article className="day panel" key={p.date}>
@@ -520,13 +523,22 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse
                               {(aceFields.taskNames.includes(t.taskName) ? aceFields.taskNames : [t.taskName, ...aceFields.taskNames])
                                 .map(n=><option key={n} value={n}>{n}</option>)}
                             </select>
-                            <span>{t.module}</span>
                           </div>
                           <div className="task-inline-times">
                             <label>From <input aria-label={`Start ${di+1}.${ti+1}`} type="time" value={t.start} disabled={!!busy||fillAttempted} onChange={e=>updateTask(di,ti,{start:e.target.value})}/></label>
                             <span className="time-arrow">→</span>
                             <label>To <input aria-label={`End ${di+1}.${ti+1}`} type="time" value={t.end} disabled={!!busy||fillAttempted} onChange={e=>updateTask(di,ti,{end:e.target.value})}/></label>
                           </div>
+                        </div>
+                        <div className="task-ace-fields">
+                          <label>Client
+                            <input aria-label={`Client ${di+1}.${ti+1}`} list="ace-clients" value={t.client||''} disabled={!!busy||fillAttempted}
+                              onChange={e=>updateTask(di,ti,{client:e.target.value})}/>
+                          </label>
+                          <label>Module
+                            <input aria-label={`Module ${di+1}.${ti+1}`} list="ace-modules" value={t.module||''} disabled={!!busy||fillAttempted}
+                              onChange={e=>updateTask(di,ti,{module:e.target.value})}/>
+                          </label>
                         </div>
                         <textarea
                           aria-label={`Description ${di+1}.${ti+1}`}
@@ -537,7 +549,7 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse
                         />
                         <div className="task-bottom">
                           <label>Ticket
-                            <select aria-label={`Ticket ${di+1}.${ti+1}`} disabled={!!busy||fillAttempted} value={t.ticket||''} onChange={e=>updateTask(di,ti,tagTask(t,e.target.value))}>
+                            <select aria-label={`Ticket ${di+1}.${ti+1}`} disabled={!!busy||fillAttempted} value={t.ticket||''} onChange={e=>updateTask(di,ti,tagTask(t,e.target.value,tickets))}>
                               <option value="">No ticket</option>
                               {ticketOptions(t.ticket, tickets).map(o=><option key={o.value} value={o.value} title={o.title}>{o.label}</option>)}
                             </select>

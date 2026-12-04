@@ -9,7 +9,8 @@ TASK_NAMES = ('Analyzing', 'Application Deployment', 'Bug', 'Conduct Interview',
               'Machine Interface', 'Meeting', 'Merging', 'New Requirement', 'News Update', 'Online/Offline Support',
               'Testing', 'Through Change Request', 'Training')
 TaskName = Literal[TASK_NAMES]
-# Each person's own timesheet fields (Settings); these defaults are the developers' values.
+# Fallbacks for a row whose client cannot be told from its ticket, its description or the person's tickets
+# (services/row_clients.py); ACE_TS_* are values saved by the older Settings, these defaults the developers' values.
 DEFAULT_CLIENT, DEFAULT_MODULE, DEFAULT_TASK_NAME = 'Augastam (New Product)', 'Augastam ai', 'New Requirement'
 
 
@@ -70,6 +71,7 @@ class DayPlan(StrictModel):
 class Ticket(StrictModel):
     ticket: str = Field(pattern=r'^ASPL-\d{5,8}$')
     description: str
+    client: str = ''
     module: str = ''
     taskType: str = ''
     status: str = ''
