@@ -19,7 +19,9 @@ class PlannedItem(StrictModel):
     reason: str | None = None
     evidence: str | None = None
     durationMinutes: int | None = None
-    taskName: str | None = None  # missing: the person's default Task Name from Settings
+    taskName: str | None = None  # missing: the default Task Name
+    client: str | None = None  # ACE client and module of the row (services/row_clients.assign_clients)
+    module: str | None = None
 
 
 # Boastful words the agents add even when told not to; the user wants entries to read like a plain "I did ...".
@@ -82,7 +84,8 @@ def build_day_plan(day, items, warnings, activity_summary=None):
         full_desc = (f'[{item.ticket}] ' + clean_desc if item.ticket else clean_desc)[:500]
         tasks.append(Task(description=full_desc, start=start, end=end,
                           ticket=item.ticket, matchReason=item.reason, evidence=item.evidence,
-                          **({'taskName': item.taskName} if item.taskName else {})))
+                          **{key: value for key, value in (('taskName', item.taskName), ('client', item.client),
+                                                           ('module', item.module)) if value}))
     worked = sum(minutes(end) - minutes(start) for _, start, end in rows)
     return DayPlan(date=day, workplace=workplace(day),
                    totalHours=clock(worked),

@@ -167,6 +167,15 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   15:00; **off by default**); the work total (sum of the rows, gap excluded) is ≥ 9:00 and < 9:30; a tagged row's
   description starts with `[ASPL-NNNNNN] `; descriptions ≤ 500 chars with no file names, paths or commit hashes.
   Risk: ACE has not yet been filled with a day that has a gap; watch the first such fill (`debugging-ace-fills`).
+- **Each timesheet row has its own client and module** (asked for by the user on 2026-12-04: one person can work
+  for several clients in a day; the single client/module/task name in Settings was removed).
+  `services/row_clients.assign_clients` sets them for agent drafts and notes: the row's ticket's client (the
+  Assigned grid's Client Name column / the reporting DB), else the agent's `client`/`module` (snapped to ACE's
+  cached lists), else a client of the person's own tickets that the description names (only their own clients, so
+  a common phrase that is some other ACE client's name does not pick one), else the client their tickets use most,
+  else `ACE_TS_CLIENT`/`ACE_TS_MODULE` (older Settings) or the developer default. The review lets the user change
+  them; picking a ticket copies its client (`tagTask`); `aceFieldIssues` and `unknown_ace_field` block a fill with
+  an unknown name. "Create & save tickets" uses each row's client and module.
 - Everything written into ACE (timesheet rows, ticket descriptions, remarks) is the user's record of work, written
   **gently and modestly** — a plain "I fixed …, then I checked …": specific about what and where, but no praise,
   no claims about importance, no sales words (successfully, seamless, robust, proactively, took ownership). The user

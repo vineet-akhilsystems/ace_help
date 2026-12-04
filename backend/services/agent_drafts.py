@@ -9,6 +9,7 @@ from pydantic import Field
 from backend.app_models import DayPlan, StrictModel, TaskName
 from backend.config import RUNTIME
 from backend.services.planner import PlannedItem, TICKET_MENTION, build_day_plan, humanize
+from backend.services.row_clients import assign_clients
 from backend.services.work_context import THIS_APP
 
 MIN_CHARS, MAX_CHARS = 40, 480
@@ -20,6 +21,8 @@ class AgentTask(StrictModel):
     evidence: str = Field(min_length=1, max_length=600)
     durationMinutes: int | None = Field(default=None, ge=1, le=585)
     taskName: TaskName | None = None  # ACE timesheet Task Name; missing: the person's default
+    client: str | None = Field(default=None, max_length=200)  # ACE client; missing: told from the ticket or text
+    module: str | None = Field(default=None, max_length=200)
 
 
 class AgentDraft(StrictModel):
@@ -52,9 +55,11 @@ def accept_draft(draft: AgentDraft, user_tickets, context: dict) -> tuple[DayPla
             ticket = None
         items.append(PlannedItem(description=text, ticket=ticket, evidence=task.evidence,
                                  durationMinutes=task.durationMinutes, taskName=task.taskName,
+                                 client=task.client, module=task.module,
                                  reason='Matched by your agent. Please review.' if ticket else None))
     if errors:
         return None, errors
+    assign_clients(items, user_tickets, warnings)
     try:
         return build_day_plan(draft.date, items, warnings, draft.summary or None), []
     except ValueError as error:

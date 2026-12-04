@@ -17,8 +17,6 @@ export function settingsProblems(form, passwordSaved) {
   if (form.name.trim().length < 2) problems.push('Enter your name as it appears in ACE.');
   if (typeof form.start === 'string' && !startOk(form.start)) problems.push('Enter a start time between 07:00 and 12:00.');
   if (!form.folders.length) problems.push('Choose at least one folder or drive.');
-  if (typeof form.tsClient === 'string' && !form.tsClient.trim()) problems.push('Choose your ACE client.');
-  if (typeof form.tsModule === 'string' && !form.tsModule.trim()) problems.push('Choose your ACE module.');
   return problems;
 }
 
@@ -41,7 +39,6 @@ export function settingsPayload(form) {
   return {username: form.username.trim(), password: form.password, name: form.name.trim(),
     gitAuthor: form.gitAuthor.trim(), sources: form.sources, folders: form.folders, agent: form.agent,
     speechKey: form.speechKey.trim(), autoSave: !!form.autoSave, autoFill: !!form.autoFill && autoFillAllowed(form), start: form.start, startFromPc: !!form.startFromPc, lunch: form.lunch || 'off',
-    tsClient: form.tsClient.trim(), tsModule: form.tsModule.trim(), tsTaskName: form.tsTaskName,
     hiddenTabs: form.hiddenTabs || [], reminder: form.reminder !== false};
 }
 
@@ -51,9 +48,6 @@ export function formFrom(settings) {
     sources: (settings.sources || []).filter(s => s.on && s.available).map(s => s.id), speechKey: '', autoSave: !!settings.autoSave, autoFill: !!settings.autoFill,
     start: settings.start || (settings.shift === '9' ? '08:45' : '09:45'), startFromPc: !!settings.startFromPc,
     lunch: settings.lunch || 'off',
-    // Your own ACE timesheet fields; the defaults are the developers' values.
-    tsClient: settings.tsClient || 'Augastam (New Product)', tsModule: settings.tsModule || 'Augastam ai',
-    tsTaskName: settings.tsTaskName || 'New Requirement',
     hiddenTabs: settings.hiddenTabs || [], reminder: settings.reminder !== false};
 }
 

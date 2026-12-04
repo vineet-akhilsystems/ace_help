@@ -77,6 +77,8 @@ class TimesheetRow(StrictModel):
     index: int = Field(ge=0, le=40)
     description: str = Field(min_length=1, max_length=500)
     minutes: int = Field(ge=1, le=585)
+    client: str | None = Field(default=None, max_length=200)  # the row's own; missing: timesheet_defaults
+    module: str | None = Field(default=None, max_length=200)
 
 
 class TimesheetDay(StrictModel):
@@ -310,7 +312,7 @@ async def make_task_drafts(transcript, defaults, today, on_progress=None, agent=
 
 # The user's standing choices for tickets that back their own timesheet work.
 def timesheet_defaults():
-    """Client and module are the person's own (Settings); the rest are the same for everyone."""
+    """The same for everyone, except that a timesheet row's own client and module replace these."""
     return {'taskType': 'New Requirement', 'priority': 'Medium', 'client': ts_client(), 'module': ts_module(),
             'frdNature': 'Medium', 'status': 'Open'}
 
@@ -342,7 +344,8 @@ def ticket_drafts_for_timesheet(days, form, today):
     for day in days:
         for row in day.tasks:
             warnings, values = [], {}
-            for field, wanted in defaults.items():
+            row_fields = {key: value for key, value in (('client', row.client), ('module', row.module)) if value}
+            for field, wanted in {**defaults, **row_fields}.items():
                 values[field] = snap(wanted, texts[field])
                 if not values[field]:
                     warnings.append(f'"{wanted}" is not an ACE {field} option any more; pick it below.')

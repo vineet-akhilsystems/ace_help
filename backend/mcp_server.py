@@ -112,7 +112,9 @@ def get_ticket(aspl: str) -> dict:
 @mcp.tool()
 def submit_draft(date: str, tasks: list[dict], summary: str = '') -> dict:
     """Submit the day's draft. Each task: description (40-480 chars), ticket (ASPL-number or null), evidence (short
-    note of what it is based on), durationMinutes (number or null), taskName (optional, one of rules.taskNames).
+    note of what it is based on), durationMinutes (number or null), taskName (optional, one of rules.taskNames),
+    client and module (optional: the ACE client and module when the work was for a client other than
+    rules.defaultClient; a ticket's own client wins).
     Returns ok and the plan, or ok false with errors to fix and resubmit."""
     def run():
         _event('Submitting the draft')

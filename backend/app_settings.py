@@ -12,7 +12,7 @@ from pydantic import Field, field_validator
 
 from backend import autostart
 from backend.app_rules import clock, lunch_time, start_from_pc, start_setting
-from backend.app_models import TASK_NAMES, StrictModel, ts_client, ts_module, ts_task_name
+from backend.app_models import TASK_NAMES, StrictModel
 from backend.config import RUNTIME, save_setting, setting, timesheet_autosave
 from backend.services import agent_runner, work_context
 from backend.services.safe_fs import scan_roots
@@ -54,10 +54,6 @@ class SettingsUpdate(StrictModel):
     start: str | None = Field(default=None, pattern=r'^([01]\d|2[0-3]):[0-5]\d$')
     startFromPc: bool | None = None
     lunch: str | None = None
-    # Each person's own ACE timesheet fields; omitted: the saved ones stay.
-    tsClient: str | None = Field(default=None, min_length=1, max_length=200)
-    tsModule: str | None = Field(default=None, min_length=1, max_length=200)
-    tsTaskName: str | None = None
     # Tabs a person does not use (HR rarely needs ticket tools); omitted: the saved choice stays.
     hiddenTabs: list[Literal['ideas', 'tasks', 'assign']] | None = None
     reminder: bool | None = None  # daily draft: draft unfilled days near the shift end, start at sign-in
@@ -104,11 +100,12 @@ def unknown_ace_field(plans) -> str | None:
     """Before a fill: a row whose client or module is not in ACE's cached lists (None when all are, or no lists)."""
     lists = ace_lists()
     for plan in plans:
-        for task in plan.tasks:
+        for number, task in enumerate(plan.tasks, 1):
             for kind in ('client', 'module'):
                 value = getattr(task, kind)
                 if lists.get(kind) and not ace_option(value, lists[kind]):
-                    return f"'{value}' is not an ACE {kind}. Choose it again in Settings."
+                    return (f"{plan.date:%d %b}, row {number}: '{value}' is not an ACE {kind}. "
+                            f"Pick one from the list in that row.")
     return None
 
 
@@ -194,9 +191,6 @@ def read_settings() -> dict:
         'start': clock(start_setting()),
         'startFromPc': start_from_pc(),
         'lunch': clock(lunch_time()) if lunch_time() is not None else 'off',
-        'tsClient': ts_client(),
-        'tsModule': ts_module(),
-        'tsTaskName': ts_task_name(),
         'taskNames': list(TASK_NAMES),
         'clients': lists.get('client', []),
         'modules': lists.get('module', []),
@@ -226,22 +220,12 @@ def save_settings(update: SettingsUpdate, save=save_setting) -> dict:
         raise ValueError(f'Unknown AI helper: {update.agent}.')
     if not update.password and not setting('ACE_PASSWORD', legacy='PASSWORD'):
         raise ValueError('Enter your ACE password.')
-    if update.tsTaskName is not None and update.tsTaskName not in TASK_NAMES:
-        raise ValueError(f'Unknown task name: {update.tsTaskName}.')
     ace_fields = {}
-    lists = ace_lists() if update.tsClient or update.tsModule else {}
     for env_name, value in (('ACE_START', update.start), ('ACE_LUNCH', update.lunch)):
         if value is not None:
             ace_fields[env_name] = value
     if update.startFromPc is not None:
         ace_fields['ACE_START_FROM_PC'] = '1' if update.startFromPc else '0'
-    for env_name, value, kind in (('ACE_TS_CLIENT', update.tsClient, 'client'),
-                                  ('ACE_TS_MODULE', update.tsModule, 'module')):
-        if value is None:
-            continue
-        ace_fields[env_name] = ace_option(value, lists[kind]) if lists.get(kind) else value
-        if not ace_fields[env_name]:
-            raise ValueError(f'"{value}" is not an ACE {kind}. Pick one from the list.')
 
     login_changed = (update.username != setting('ACE_USERNAME', legacy='USERNAME')
                      or (update.password and update.password != setting('ACE_PASSWORD', legacy='PASSWORD')))
@@ -260,8 +244,6 @@ def save_settings(update: SettingsUpdate, save=save_setting) -> dict:
         save('ACE_SHIFT', update.shift)
     for env_name, value in ace_fields.items():
         save(env_name, value)
-    if update.tsTaskName is not None:
-        save('ACE_TS_TASKNAME', update.tsTaskName)
     save('ACE_TIMESHEET_AUTOSAVE', '1'if update.autoSave else '0')
     if update.hiddenTabs is not None:
         save('ACE_HIDDEN_TABS', ','.join(dict.fromkeys(update.hiddenTabs)))

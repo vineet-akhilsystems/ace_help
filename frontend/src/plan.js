@@ -52,11 +52,27 @@ export function validation(plans, window = [585, 600]) {
   }
   return [...new Set(issues)];
 }
-export function tagTask(task, ticket) {
+// A row tagged with a ticket takes that ticket's client and module (when ACE listed them).
+export function tagTask(task, ticket, tickets = []) {
   const text = task.description.replace(/^\[ASPL-\d{5,8}\]\s*/, '');
   const prefix = ticket ? `[${ticket}] ` : '';
-  return {...task, ticket: ticket || null, matchReason: ticket ? 'Selected by you.' : null,
+  const found = ticket && tickets.find(t => t.ticket === ticket);
+  const fields = found?.client?.trim() ? {client: found.client.trim(), ...(found.module?.trim() ? {module: found.module.trim()} : {})} : {};
+  return {...task, ...fields, ticket: ticket || null, matchReason: ticket ? 'Selected by you.' : null,
     description: prefix + text.slice(0, 500 - prefix.length)};
+}
+// Each row needs a client and module that ACE knows (lists: {clients, modules} from GET /settings; empty: not read yet).
+export function aceFieldIssues(plans, lists = {}) {
+  const issues = [];
+  for (const p of plans) p.tasks.forEach((t, i) => {
+    for (const [field, label, choices] of [['client', 'client', lists.clients], ['module', 'module', lists.modules]]) {
+      const value = (t[field] || '').trim();
+      if (!value) issues.push(`${p.date}, row ${i + 1}: choose the ${label}.`);
+      else if (choices?.length && !choices.some(c => optionKey(c) === optionKey(value)))
+        issues.push(`${p.date}, row ${i + 1}: "${value}" is not an ACE ${label}. Pick one from the list.`);
+    }
+  });
+  return issues;
 }
 // Condenses selected activity into one line per day and project, so "select all" fits the 20,000-character notes.
 export function ideaNotes(items, manual = '') {
@@ -137,7 +153,7 @@ export function aceTask({warnings, link, askDone, done, pick, existingTicket, ou
 // Timesheet rows that still need an ACE ticket, grouped by day for /tasks/from-timesheet.
 export function ticketlessRows(plans) {
   return plans.map(p => ({date:p.date, tasks:p.tasks.map((t, index) => ({index, description:t.description,
-    minutes:minute(t.end) - minute(t.start)})).filter(t => !p.tasks[t.index].ticket && t.minutes > 0)}))
+    minutes:minute(t.end) - minute(t.start), ...(t.client ? {client:t.client} : {}), ...(t.module ? {module:t.module} : {})})).filter(t => !p.tasks[t.index].ticket && t.minutes > 0)}))
     .filter(d => d.tasks.length);
 }
 // Tags each linked row with the ticket the user saved for it; returns the plans and how many rows changed.

@@ -251,7 +251,8 @@ def test_fill_refuses_a_client_or_module_ace_does_not_have(monkeypatch):
             bad['tasks'][0][field] = value
             response = client.post('/fill', json=[bad], headers=HEADERS)
             assert response.status_code == 422
-            assert response.json()['detail'] == f"'{value}' is not an ACE {kind}. Choose it again in Settings."
+            assert response.json()['detail'] == (f"{bad['date'][8:]} Sep, row 1: '{value}' is not an ACE {kind}. "
+                                                  f"Pick one from the list in that row.")
         fill.assert_not_awaited()
         padded = plan().model_dump(mode='json')
         padded['tasks'][0]['client'] = 'Cloud  LIS'

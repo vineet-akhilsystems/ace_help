@@ -14,6 +14,7 @@ FALLBACK_WARNING = 'ACE ticket database unavailable; using your scraped Assigned
 class UserTicket(StrictModel):
     ticket: str = Field(pattern=r'^ASPL-\d{5,8}$')
     description: str
+    client: str = ''
     module: str = ''
     taskType: str = ''
     status: str = ''
@@ -44,6 +45,7 @@ def rows_to_user_tickets(rows: list[dict], assignee: str) -> list[UserTicket]:
         try:
             tickets.append(UserTicket(
                 ticket=str(row.get('ASPL#') or '').strip().upper(), description=str(row.get('Description') or ''),
+                client=str(row.get('Client Name') or row.get('ClientName') or ''),
                 module=str(row.get('Module Name') or ''), taskType=str(row.get('Task Name') or ''),
                 status=str(row.get('ASPL Status') or ''),
                 assignedOn=_day(row.get('Assigned On')) or _day(row.get('Date')),
@@ -58,8 +60,8 @@ _cache: dict = {}
 
 
 def _scraped(fallback) -> list[UserTicket]:
-    return [UserTicket(ticket=t.ticket, description=t.description, module=t.module, taskType=t.taskType,
-                       status=t.status) for t in fallback]
+    return [UserTicket(ticket=t.ticket, description=t.description, client=t.client, module=t.module,
+                       taskType=t.taskType, status=t.status) for t in fallback]
 
 
 def _with_new_scraped(tickets: list[UserTicket], fallback) -> list[UserTicket]:

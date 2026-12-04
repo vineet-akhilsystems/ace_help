@@ -141,3 +141,21 @@ def test_draft_task_name_must_be_an_ace_task_name():
     with pytest.raises(ValidationError):
         draft({'description': LONG, 'ticket': None, 'evidence': 'a', 'taskName': 'Cooking'})
     assert 'Conduct Interview' in str(ad.AgentDraft.model_json_schema())
+
+
+def test_each_row_gets_its_own_client():
+    from backend.app_models import Ticket
+    mine = [UserTicket(ticket='ASPL-172905', description='Claude skills', client='Augastam (New Product)',
+                       module='Augastam ai'),
+            UserTicket(ticket='ASPL-172906', description='Lab report', client='Care Aurangabad', module='Laboratory')]
+    plan, errors = ad.accept_draft(draft(
+        {'description': LONG, 'ticket': 'ASPL-172906', 'evidence': 'a', 'client': 'Augastam (New Product)'},
+        {'description': LONG + ' For Care Aurangabad.', 'ticket': None, 'evidence': 'b'},
+        {'description': LONG, 'ticket': None, 'evidence': 'c', 'client': 'Care Aurangabad'},
+        {'description': LONG, 'ticket': None, 'evidence': 'd'}), mine, context())
+    assert errors == []
+    assert [(t.client, t.module) for t in plan.tasks] == [
+        ('Care Aurangabad', 'Laboratory'),          # the ticket's client wins over the agent's
+        ('Care Aurangabad', 'Laboratory'),          # named in the description
+        ('Care Aurangabad', 'Laboratory'),          # named by the agent
+        ('Augastam (New Product)', 'Augastam ai')]  # the client the tickets use most (a tie: the first seen)

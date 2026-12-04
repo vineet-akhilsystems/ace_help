@@ -62,7 +62,10 @@ delete files, and never try to open ACE.
 7. Call `submit_draft` with the date, the tasks (`description`, `ticket`, `evidence`, `durationMinutes`) and a
    one-sentence `summary` of the day. Add `taskName` (one of `rules.taskNames`) only when a task clearly is
    another kind of work (e.g. `Meeting`, `Conduct Interview`); otherwise leave it out for
-   `rules.defaultTaskName`. If it returns `ok: false`, fix exactly what `errors` says. Allow at most two
+   `rules.defaultTaskName`. A person can work for several clients in one day: when a task without a ticket was
+   clearly for a client other than `rules.defaultClient` (the evidence names that hospital or product), add `client`
+   with its name as in `rules.clients` (or as ACE writes it) and, if you know it, `module`. Leave both out for a
+   task with a ticket (it takes the ticket's client) and whenever you are not sure. If it returns `ok: false`, fix exactly what `errors` says. Allow at most two
    corrected submissions; if still rejected, stop and report the errors. Never restart investigation.
 8. Finish with two lines: how many tasks you drafted and which tickets you attached. Tell the user to review it
    in the ACE assistant.

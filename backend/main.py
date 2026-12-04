@@ -343,6 +343,7 @@ class NotesPlanRequest(BaseModel):
 async def plan_from_notes(request: NotesPlanRequest):
     """Rows from the person's own notes, one per line, with times set by the usual day rules. No AI helper needed."""
     from backend.services.planner import build_day_plan, notes_to_items
+    from backend.services.row_clients import assign_clients
     if not getattr(portal, 'ticket_cache', None):
         portal.load_cached_tickets()  # the Assigned list read earlier; no slow lookup here
     tickets = getattr(portal, 'ticket_cache', None) or []
@@ -354,6 +355,7 @@ async def plan_from_notes(request: NotesPlanRequest):
         items, warnings = notes_to_items(day.notes, tickets)
         if not items:
             raise HTTPException(422, f'Write at least one line about what you did on {day.date:%d %b}.')
+        assign_clients(items, tickets, warnings)
         plans.append(build_day_plan(day.date, items, warnings, 'Made from your notes. Check each row.'))
     return {'plans': plans, 'skipped': skipped}
 

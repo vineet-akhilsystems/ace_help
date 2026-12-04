@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from pathlib import Path
 from backend.app_models import TASK_NAMES, ts_task_name
+from backend.services.row_clients import client_brief, usual
 from backend.app_rules import is_working_day, workplace
 from backend.app_status import CACHE, leave_days, read_json
 from backend.config import setting
@@ -156,7 +157,8 @@ def day_context(day: date, user_notes: str | None, fallback_tickets) -> dict:
         'candidateTickets': [ticket_brief(t) for t in rank_for_day(tickets, day)],
         'ticketWarning': ticket_warning,
         'rules': {'descriptionMaxChars': 480, 'descriptionMinChars': 40, 'voice': VOICE, 'forbidden': FORBIDDEN,
-                  'taskNames': list(TASK_NAMES), 'defaultTaskName': ts_task_name()},
+                  'taskNames': list(TASK_NAMES), 'defaultTaskName': ts_task_name(),
+                  'clients': client_brief(tickets), 'defaultClient': usual(tickets)[0]},
     })
 
 
@@ -185,7 +187,7 @@ def _collected(future) -> list:
 
 def ticket_brief(ticket) -> dict:
     """Only what matching needs; empty, false and repeated default fields are left out (get_ticket has the rest)."""
-    data = ticket.model_dump(mode='json', exclude={'module', 'taskType'})
+    data = ticket.model_dump(mode='json', exclude={'client', 'module', 'taskType'})
     if len(data['description']) > TICKET_CHARS:
         data['description'] = data['description'][:TICKET_CHARS].rstrip() + '…'
     return {key: value for key, value in data.items() if value not in (None, False, '')}

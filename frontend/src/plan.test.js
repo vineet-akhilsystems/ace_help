@@ -1,4 +1,5 @@
 import {describe,it,expect} from 'vitest';
+import {aceFieldIssues} from './plan';
 import {total,validation,tagTask,taskIssues,adjustLongDay,snapOption,ticketlessRows,applyTicketLinks,ideaNotes,markDone,completionIssues,aceTask,groupIssues,syncStatusNote,STATUS_NOTES,stillInProgress,autoMarkDone,autoSaveIssues} from './plan';
 describe('shift window',()=>{
   const day=(start,end)=>[{date:'2026-09-23',tasks:[{description:'Work',start,end}]}];
@@ -238,5 +239,27 @@ describe('lunch gap validation',()=>{
   it('adjustLongDay leaves overlapping or out-of-order rows alone',()=>{
     const overlap={date:'2026-12-01',totalHours:'09:45',tasks:[row('09:45','15:00'),row('14:00','19:30')]};
     expect(adjustLongDay(overlap)).toBe(overlap);
+  });
+});
+
+describe('each row has its own client and module', () => {
+  const tickets = [{ticket:'ASPL-170001', client:'Care Aurangabad ', module:'Laboratory'}, {ticket:'ASPL-170002', client:''}];
+  it('takes them from the ticket picked for the row', () => {
+    const row = {description:'Fixed the lab layout.', client:'Augastam (New Product)', module:'Augastam ai'};
+    expect(tagTask(row, 'ASPL-170001', tickets)).toMatchObject({client:'Care Aurangabad', module:'Laboratory', ticket:'ASPL-170001'});
+    // A ticket whose client ACE did not list, or no ticket: the row keeps its own.
+    expect(tagTask(row, 'ASPL-170002', tickets)).toMatchObject({client:'Augastam (New Product)', module:'Augastam ai'});
+    expect(tagTask(row, '', tickets).client).toBe('Augastam (New Product)');
+  });
+  it('flags an empty or unknown client or module', () => {
+    const plan = {date:'2026-12-03', tasks:[{client:'care  aurangabad', module:'Laboratory'}, {client:'', module:'Payroll'}]};
+    const lists = {clients:['Care Aurangabad'], modules:['Laboratory']};
+    expect(aceFieldIssues([plan], lists)).toEqual(['2026-12-03, row 2: choose the client.',
+      '2026-12-03, row 2: "Payroll" is not an ACE module. Pick one from the list.']);
+    expect(aceFieldIssues([plan], {})).toEqual(['2026-12-03, row 2: choose the client.']);
+  });
+  it('are sent with rows that need a ticket', () => {
+    const plan = {date:'2026-12-03', tasks:[{description:'Lab work', start:'09:45', end:'11:45', client:'Care Aurangabad', module:'Laboratory'}]};
+    expect(ticketlessRows([plan])[0].tasks[0]).toEqual({index:0, description:'Lab work', minutes:120, client:'Care Aurangabad', module:'Laboratory'});
   });
 });
