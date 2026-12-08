@@ -1,0 +1,30 @@
+# Checks the launcher, the daily watcher and its reminders on a real Windows PC (GitHub's windows-latest).
+# Most of the team runs ACE Assistant on Windows; development happens on macOS too, so this keeps Windows honest.
+name: windows
+
+on:
+  push:
+    branches: [main, 'windows-check/**']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: python -m pip install -r requirements.txt
+      - name: Unit tests (launcher, watcher, notifications, sign-in entry, review, auto-fill)
+        shell: pwsh
+        run: |
+          foreach ($f in 'tests/test_launcher.py', 'tests/test_daily_watch.py', 'tests/test_notify_autostart.py',
+                         'tests/test_review_api.py', 'tests/test_auto_fill_api.py') {
+            python -m pytest -q -p no:cacheprovider $f
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Real Windows checks (mutex, Run key, tray notification, app start, reminder)
+        run: python tests/windows_smoke.py

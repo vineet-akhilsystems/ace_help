@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {aceFieldIssues} from './plan';
-import {total,validation,tagTask,taskIssues,adjustLongDay,snapOption,ticketlessRows,applyTicketLinks,ideaNotes,markDone,completionIssues,aceTask,groupIssues,syncStatusNote,STATUS_NOTES,stillInProgress,autoMarkDone,autoSaveIssues} from './plan';
+import {total,validation,tagTask,taskIssues,adjustLongDay,snapOption,ticketlessRows,applyTicketLinks,ideaNotes,markDone,completionIssues,aceTask,groupIssues,syncStatusNote,STATUS_NOTES,stillInProgress,autoMarkDone,backToTimesheet} from './plan';
 describe('shift window',()=>{
   const day=(start,end)=>[{date:'2026-09-23',tasks:[{description:'Work',start,end}]}];
   it('accepts 08:45 and rejects 09:45 for the 9 am shift',()=>{
@@ -164,12 +164,14 @@ it('autoMarkDone ticks every draft and sets Completed or Open', () => {
   expect(out.map(t => [t.pick, t.done, t.status])).toEqual([[true, true, 'Completed'], [true, false, 'Open']]);
   expect(out[0].employeeRemarks).toBe(`Note. ${STATUS_NOTES.done}`);
 });
-it('autoSaveIssues reports a missing option so nothing is saved', () => {
-  const options = {taskType:['New Requirement'], priority:['Medium'], client:['X'], module:['Augastam ai'], frdNature:['Medium'], status:['Open','Completed']};
-  const task = {taskType:'New Requirement', priority:'Medium', client:'X', module:'', status:'Open', askDone:true, done:true,
-    description:'d', keyword:'k', clientRemarks:'.', employeeRemarks:'.', effortDays:1, targetDate:'2099-01-01T18:00'};
-  expect(autoSaveIssues([task], options)).toEqual(['Task 1: choose Module.']);
-  expect(autoSaveIssues([{...task, module:'Augastam ai', done:null}], options)).toEqual(['Task 1: answer "Have you completed this?"']);
+it('backToTimesheet only when the batch has timesheet rows and every ticket came back with its number', () => {
+  const row = {link:{date:'2026-12-08', index:0}}, other = {};
+  expect(backToTimesheet([row, row], [{ticket:'ASPL-1'}, {ticket:'ASPL-2'}])).toBe(true);
+  expect(backToTimesheet([row, other], [{ticket:'ASPL-1'}, {ticket:'ASPL-3'}])).toBe(true);
+  expect(backToTimesheet([row, other], [{ticket:'ASPL-1'}, {status:'failed'}])).toBe(false);
+  expect(backToTimesheet([row, row], [{ticket:'ASPL-1'}, {status:'failed'}])).toBe(false);
+  expect(backToTimesheet([row, row], [{ticket:'ASPL-1'}])).toBe(false);
+  expect(backToTimesheet([other], [{ticket:'ASPL-1'}])).toBe(false);
 });
 import {ticketOptions} from './plan';
 describe('ticket choices',()=>{

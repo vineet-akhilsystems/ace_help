@@ -18,6 +18,7 @@ TICK = 300
 FIRST_TICK = 60
 CATCHUP_DAYS = 3
 KEEP_DAYS = 14
+FILL_BY = time(11, 0)  # a past day should be in ACE by this time the next working morning (asked 2026-12-08)
 IN_USE_NOTICE_MINUTES = 60  # a day the user still has open this long after the fill time gets one notice a morning
 STATE_FILE = RUNTIME / 'daily_watch.json'
 BUSY = 'ACE is busy'  # how app_session.busy_message starts: ACE is doing another job, not a failure
@@ -177,7 +178,7 @@ class BackendClient:
 class Outcome(NamedTuple):
     day: date
     kind: str  # 'drafted', 'no_agent', 'no_work', 'partial', 'unreadable', 'auto_saved', 'auto_invalid', 'auto_failed',
-    # 'auto_in_use'
+    # 'auto_in_use', 'remind_draft', 'remind_empty', 'overdue_draft', 'overdue_empty'
 
 
 QUIET = ('filled', 'leave', 'weekend', 'future')
@@ -327,6 +328,65 @@ def fill_overdue(client, now: datetime, today: date, state: dict, at: time) -> l
     return outcomes
 
 
+def remind_slot(now: datetime, start: str) -> str | None:
+    """The reminder slot `now` is in: every 30 minutes from the catch-up start until FILL_BY, then every hour."""
+    if now.time() < catchup_start(start):
+        return None
+    return f'{now.hour:02d}:{now.minute // 30 * 30:02d}' if now.time() < FILL_BY else f'{now.hour:02d}:00'
+
+
+def remind_unfilled(client, now: datetime, today: date, start: str, state: dict, told=(), override: str = '',
+                    lunch: bool = False) -> list[Outcome]:
+    """Past working days still empty in ACE get a reminder once a slot (see remind_slot) until the shift ends.
+
+    `told`: days this tick already reported, which count as reminded. A filled day is not checked again today;
+    an unreadable ACE ends the run and the slot (one sign-in per slot at most); a busy ACE ends it with nothing
+    counted. Updates `state` (the caller saves it).
+    """
+    slot = remind_slot(now, start)
+    if slot is None or now.time() >= shift_end(start, override, lunch):
+        return []
+    done = state.setdefault('done', [])
+    late = now.time() >= FILL_BY
+    drafted, outcomes = None, []
+    for day in overdue_days(today):
+        quiet, id_ = item_id('quiet', today, day), item_id('remind', today, day) + '@' + slot
+        if quiet in done or id_ in done:
+            continue
+        if day in told:
+            done.append(id_)
+            continue
+        status = (client.check_day(day) or {}).get('status', 'unchecked')
+        if status == 'busy':
+            break
+        if status in QUIET:
+            done.append(quiet)
+            continue
+        if status == 'unchecked':  # spend the whole slot: at most one sign-in attempt per slot
+            done += [item_id('remind', today, d) + '@' + slot for d in overdue_days(today)]
+            break
+        done.append(id_)
+        if status == 'partial':  # told once a day: finishing it may need someone else (a missing ticket, approval)
+            done.append(quiet)
+            outcomes.append(Outcome(day, 'partial'))
+            continue
+        if drafted is None:
+            drafted = {d.get('date') for d in client.drafts() or []}
+        kind = ('remind_draft' if day.isoformat() in drafted else 'remind_empty')
+        outcomes.append(Outcome(day, kind.replace('remind', 'overdue') if late else kind))
+    return outcomes
+
+
+def first_reminder_day(reminders: list[Outcome], state: dict, today: date) -> date | None:
+    """The oldest reminded day not yet opened today, marked as opened (one browser tab per day, not per slot)."""
+    done = state.setdefault('done', [])
+    days = sorted({o.day for o in reminders if o.kind != 'partial' and item_id('opened', today, o.day) not in done})
+    if not days:
+        return None
+    done.append(item_id('opened', today, days[0]))
+    return days[0]
+
+
 SENTENCES = (
     ('drafted', 'Your ACE timesheet{s} for {dates} {is} drafted. Review {it} and press Fill.'),
     ('no_agent', "{dates} {is}n't filled in ACE. Open ACE Assistant and type or speak your day{s}."),
@@ -342,6 +402,14 @@ SENTENCES = (
     ('auto_failed', 'ACE Assistant could not save {dates} in ACE. Open ACE Assistant and fill {it}.'),
     ('auto_in_use', "{dates} {is} open in ACE Assistant with your changes, so {they} {was} not filled automatically. "
                     "Press Fill when you're done."),
+    ('remind_draft', 'You have not filled ACE for {dates}. The draft{s} {is} ready: review {it} and press Fill '
+                     'before 11:00.'),
+    ('remind_empty', 'You have not filled ACE for {dates}. Open ACE Assistant and type or speak your day{s} '
+                     'before 11:00.'),
+    ('overdue_draft', 'ACE is still not filled for {dates}, which {was} due by 11:00. The draft{s} {is} ready: '
+                      'review {it} and press Fill.'),
+    ('overdue_empty', 'ACE is still not filled for {dates}, which {was} due by 11:00. Open ACE Assistant and type '
+                      'or speak your day{s}.'),
 )
 SINGULAR = {'s': '', 'is': 'is', 'it': 'it', 'was': 'was', 'they': 'it', 'breaks': 'breaks'}
 PLURAL = {'s': 's', 'is': 'are', 'it': 'them', 'was': 'were', 'they': 'they', 'breaks': 'break'}

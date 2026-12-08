@@ -45,6 +45,17 @@ All commands from the repo root in PowerShell unless noted. Python is always the
   because Windows starts it in System32) in step with `ACE_REMINDER`, rewriting an entry from another folder or an
   older version (`autostart.is_current`); switching the setting off in Settings removes it at once. Saving rules are
   unchanged: the watcher only drafts; the user reviews and fills.
+  Reminders (asked 2026-12-08: "yesterday must be in ACE before 11 am"): `daily_watch.remind_unfilled` checks the
+  last 3 working days once a slot — every 30 min from day start − 0:30 until `FILL_BY` (11:00), then hourly until
+  the shift ends — and notifies while one is still empty ("You have not filled ACE for …"; after 11:00 "still not
+  filled … due by 11:00"), opening `/?review=DATE` once per day (`first_reminder_day`) and only when no app page is
+  open (an open page is never switched). A filled or leave day is not checked again that day, a partly filled one is
+  told once (`quiet:` in the state file); an unreadable ACE spends the slot (one sign-in per slot).
+  macOS/Linux (`launcher.WINDOWS` false): a lock file in `runtime/` replaces the mutex; no `start.ps1`, splash, tray
+  icon or self-update (the copy runs as it is); errors become notifications; on macOS the launcher takes PATH from
+  the interactive login shell (`login_path`, `zsh -ilc`, so `~/.zshrc` additions such as `~/.local/bin` count), because launchd gives only `/usr/bin:/bin:/usr/sbin:/sbin`. launchd caches a loaded
+  LaunchAgent: after the plist changes, `launchctl bootout gui/$UID/com.akhilsystems.ace-assistant` then `bootstrap`
+  it (a `kickstart` reruns the old definition); the new file is read anyway at the next sign-in.
 - `start.ps1` runs `update.ps1` first and only reinstalls/rebuilds when `HEAD` differs from `runtime/built.txt` or the
   tree is dirty (`-Rebuild` forces it, `-Open` opens the browser). Colleagues' copies track `main`, so merging to
   `main` is a release. Never put personal settings in tracked files: they belong in `.env` / `runtime/`.
@@ -144,10 +155,12 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   `agent.js`) is left alone (`in_use`); a merely loaded plan, such as the morning review, is still filled.
 - **ACE tickets are saved only** for drafts the user reviewed, ticked, and sent with "Create selected in ACE"
   (`/tasks/create`); "Fill only" (`/tasks/fill`) never saves. Every fill/save is appended to `runtime/audit.jsonl`.
-  Exception, asked for by the user on 2026-11-25: Timesheet → "Create & save tickets" saves the drafts for untagged
-  rows in one click (status `Completed` unless the text says it is still in progress) and tags the rows. If any draft
-  has a problem nothing is saved and the drafts stay on Create tasks for review.
-  Another exception, asked for by the user: **Ticket assignment** (`app_assign.py`) also saves on its own in the
+  Timesheet → "Review & create tickets" only drafts one ticket per untagged row (status `Completed` unless the text
+  says it is still in progress) and opens them on Create tasks; nothing is saved until the user presses "Create
+  selected in ACE" (the user asked on 2026-12-08 to review status/client first; this replaced the 2026-11-25 one-click
+  save). Once every ticket in that save has its number (`backToTimesheet` in `plan.js`), the app tags the rows and
+  goes back to the Timesheet day.
+  Exception, asked for by the user: **Ticket assignment** (`app_assign.py`) also saves on its own in the
   30-minute run once the user switches it on, and when the user presses Run now. Which sheet statuses get a ticket,
   and the ACE status each is created with, come only from the tab's Statuses table. The timer never creates rows that
   were waiting when it was switched on (Run now takes every waiting row and can be stopped between tickets); both hold any row whose module or person it cannot match, give no ticket to a row whose Module, Assign To or Status cell is empty (unless the tab's Empty cells rules say otherwise), and record every ticket in `runtime/assign_ledger.json`
@@ -175,7 +188,7 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   a common phrase that is some other ACE client's name does not pick one), else the client their tickets use most,
   else `ACE_TS_CLIENT`/`ACE_TS_MODULE` (older Settings) or the developer default. The review lets the user change
   them; picking a ticket copies its client (`tagTask`); `aceFieldIssues` and `unknown_ace_field` block a fill with
-  an unknown name. "Create & save tickets" uses each row's client and module.
+  an unknown name. "Review & create tickets" uses each row's client and module.
 - Everything written into ACE (timesheet rows, ticket descriptions, remarks) is the user's record of work, written
   **gently and modestly** — a plain "I fixed …, then I checked …": specific about what and where, but no praise,
   no claims about importance, no sales words (successfully, seamless, robust, proactively, took ownership). The user

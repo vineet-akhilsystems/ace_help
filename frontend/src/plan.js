@@ -209,9 +209,11 @@ export function taskIssues(tasks, options, numbers = tasks.map((_, i) => i + 1),
   if (!tasks.length) issues.push('Add at least one task.');
   return issues;
 }
-// Anything listed here blocks an automatic save.
-export function autoSaveIssues(tasks, options) {
-  return [...taskIssues(tasks, options), ...completionIssues(tasks)];
+// After Create selected in ACE: return to the Timesheet only when the batch had timesheet rows and every ticket sent
+// came back with its number (results are in the order sent; a missing one was not started). Otherwise stay here so
+// the problem stays in view.
+export function backToTimesheet(sent, results) {
+  return sent.some(t => t.link) && sent.every((_, k) => !!results[k]?.ticket);
 }
 
 // Ticket dropdown choices: number, status and a short description, so a person can pick the right ticket

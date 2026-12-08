@@ -10,6 +10,9 @@
    missed) and tells the user by a message; it also keeps the start-at-sign-in entry in step with the setting.
    A start with --background (used at sign-in) stays quiet: no browser opens.
 Everything printed goes to runtime/app.log; a failure shows a message that points there.
+
+On macOS and Linux only steps 1, 3 (without the icon) and 5 run: start.ps1, the splash, the tray icon and the
+self-update are Windows-only, so the copy is used as it is and messages are desktop notifications.
 """
 import json
 import os
@@ -25,8 +28,8 @@ from pathlib import Path
 from backend import autostart, notify
 from backend.app_rules import clock, day_start, lunch_time, record_day_start, today_ist
 from backend.config import NO_WINDOW, ROOT, RUNTIME, setting, timesheet_autosave
-from backend.daily_watch import (FIRST_TICK, STATE_FILE, TICK, BackendClient, fill_overdue, load_state, message,
-                                 reconcile, review_day, run_once, save_state)
+from backend.daily_watch import (FIRST_TICK, STATE_FILE, TICK, BackendClient, fill_overdue, first_reminder_day,
+                                 load_state, message, reconcile, remind_unfilled, review_day, run_once, save_state)
 
 HOST = '127.0.0.1'
 ICON = ROOT / 'assets' / 'ace.ico'
@@ -41,6 +44,7 @@ FAILED_MESSAGE = ('ACE Assistant could not install the latest version; it keeps 
 BUSY_STARTING_MESSAGE = 'ACE Assistant is starting or updating; try again in a minute.'
 FAILED_FILE = RUNTIME / 'self_update.json'  # {"failedTarget": <origin/main sha>, "at": ...}
 MUTEX_NAME = 'Local\\ACEAssistantLauncher'
+WINDOWS = sys.platform == 'win32'
 ERROR_ALREADY_EXISTS = 183
 RESTART = False  # set by watch_updates: main() starts a fresh launcher once the server has stopped
 
@@ -109,9 +113,33 @@ def after_update_outcome(prepared: bool, before: str, now: str, keep_running: bo
     return ('serve', FAILED_MESSAGE, True) if keep_running else ('error', None, True)
 
 
+def lock_path(name: str) -> Path:
+    return RUNTIME / (''.join(c if c.isalnum() else '-' for c in name).strip('-') + '.lock')
+
+
+def acquire_lock(path: Path, wait_seconds: float = 0):
+    """macOS/Linux: an open file holding an exclusive lock, or None when another launcher holds it. The OS drops the
+    lock when the file is closed or the process ends, so a crashed launcher never blocks the next one."""
+    import fcntl
+    handle = path.open('a')
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return handle
+        except OSError:
+            if time.monotonic() >= deadline:
+                handle.close()
+                return None
+            time.sleep(1)
+
+
 def acquire_mutex(name: str = None, wait_seconds: float = 0):
-    """A handle to the named Windows mutex, or None when another launcher holds it (after waiting up to
-    wait_seconds). Only one launcher runs at a time; the handle is released by closing it (or by exiting)."""
+    """A handle to the named Windows mutex (a lock file elsewhere), or None when another launcher holds it (after
+    waiting up to wait_seconds). Only one launcher runs at a time; the handle is released by closing it (or by
+    exiting)."""
+    if not WINDOWS:
+        return acquire_lock(lock_path(name or MUTEX_NAME), wait_seconds)
     import ctypes
     from ctypes import wintypes
     kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -131,7 +159,9 @@ def acquire_mutex(name: str = None, wait_seconds: float = 0):
 
 
 def release_mutex(handle) -> None:
-    if handle:
+    if handle and not WINDOWS:
+        handle.close()
+    elif handle:
         import ctypes
         from ctypes import wintypes
         kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -253,19 +283,24 @@ def watch_tick(url: str, icon_holder: dict, now, client, open_url, send) -> None
         return
     today = today_ist()
     state = load_state(STATE_FILE)
-    outcomes = []
+    outcomes, reminders, reopen = [], [], None
+    start, override, lunch = clock(day_start(today)), setting('ACE_DAILY_WATCH_AT'), lunch_time() is not None
     try:
-        outcomes = run_once(client, now(), today, clock(day_start(today)), state,
-                            setting('AGENT_DEFAULT', 'antigravity'), setting('ACE_DAILY_WATCH_AT'),
-                            lunch_time() is not None)
+        outcomes = run_once(client, now(), today, start, state, setting('AGENT_DEFAULT', 'antigravity'), override,
+                            lunch)
         if auto_fill_wanted():
             try:
                 outcomes += fill_overdue(client, now(), today, state, auto_fill_at())
             except Exception as exc:  # the drafted days are still reported
                 log_watch(f'auto-fill failed: {exc!r}')
+        try:
+            reminders = remind_unfilled(client, now(), today, start, state, {o.day for o in outcomes}, override, lunch)
+            reopen = first_reminder_day(reminders, state, today)
+        except Exception as exc:  # the other outcomes are still reported
+            log_watch(f'reminder failed: {exc!r}')
     finally:  # keep the tries and done days counted before a failure
         save_state(STATE_FILE, state, today)
-    outcomes = reconcile(outcomes)
+    outcomes = reconcile(outcomes) + reminders
     if not outcomes:
         return
     log_watch(', '.join(f'{o.day.isoformat()} {o.kind}' for o in outcomes))
@@ -278,6 +313,8 @@ def watch_tick(url: str, icon_holder: dict, now, client, open_url, send) -> None
             client.review(day)
         else:
             open_url(f'{url}/?review={day.isoformat()}')
+    elif reopen and not client.page_open():  # the first reminder of a day brings the app back; an open page stays
+        open_url(f'{url}/?review={reopen.isoformat()}')
 
 
 def watch_daily(server, url: str, icon_holder: dict, pause=wait_while_serving, now=datetime.now, client=None,
@@ -304,8 +341,35 @@ def running_url() -> str | None:
         return None
 
 
+PATH_MARK = '@@ACE-PATH@@'
+
+
+def login_path(run=subprocess.run) -> str | None:
+    """macOS: the PATH of the user's interactive login shell. Apps started at sign-in get only
+    /usr/bin:/bin:/usr/sbin:/sbin, which misses the coding agents (~/.local/bin, often added in ~/.zshrc, hence -i)
+    and Homebrew's git and node. Whatever the profile prints before the marker is ignored."""
+    try:
+        done = run([os.environ.get('SHELL') or '/bin/zsh', '-ilc', f'printf "\\n{PATH_MARK}%s" "$PATH"'],
+                   capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0 or PATH_MARK not in done.stdout:
+        return None
+    return done.stdout.rsplit(PATH_MARK, 1)[1].strip() or None
+
+
+def merged_path(current: str, extra: str | None) -> str:
+    """current first, then the folders of extra it lacks, in order."""
+    folders = [f for f in current.split(os.pathsep) if f]
+    return os.pathsep.join(folders + [f for f in (extra or '').split(os.pathsep) if f and f not in folders])
+
+
 def prepare() -> int:
-    """Gets the latest code and builds it when needed (start.ps1 -PrepareOnly), logging to runtime/app.log."""
+    """Gets the latest code and builds it when needed (start.ps1 -PrepareOnly), logging to runtime/app.log.
+    Windows only: elsewhere the copy is used as it is (no PowerShell; on a developer's Mac it is their checkout)."""
+    if not WINDOWS:
+        print('[launcher] no update or build outside Windows; using this copy as it is', flush=True)
+        return 0
     with LOG.open('a', encoding='utf-8') as log:
         return subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
                                str(ROOT / 'start.ps1'), '-PrepareOnly'], cwd=ROOT, stdout=log,
@@ -313,7 +377,10 @@ def prepare() -> int:
 
 
 def with_splash(work):
-    """Runs work() in the background behind a small window; returns its result (or raises its error)."""
+    """Runs work() in the background behind a small window; returns its result (or raises its error).
+    Outside Windows it just runs work() (tkinter is often missing there, and prepare() does nothing)."""
+    if not WINDOWS:
+        return work()
     import tkinter
     from tkinter import ttk
     result = {}
@@ -354,6 +421,9 @@ def with_splash(work):
 
 
 def show_error(text: str) -> None:
+    if not WINDOWS:
+        notify.send(f'{text} Details are in {LOG}.', TITLE)
+        return
     import ctypes
     ctypes.windll.user32.MessageBoxW(None, f'{text}\n\nDetails are in:\n{LOG}', TITLE, 0x40010)  # error icon, on top
 
@@ -367,6 +437,9 @@ def quit_app(server, icon) -> None:
 
 
 def show_info(text: str) -> None:
+    if not WINDOWS:
+        notify.send(text, TITLE)
+        return
     import ctypes
     ctypes.windll.user32.MessageBoxW(None, text, TITLE, 0x40040)  # information icon, on top
 
@@ -419,9 +492,11 @@ def serve(open_browser: bool = True, notice: str | None = None, watch: bool = Fa
         icon_holder['icon'].run(setup=setup)
 
     threading.Thread(target=when_ready, daemon=True).start()
-    threading.Thread(target=tray, daemon=True).start()
+    if WINDOWS:  # pystray needs the main thread on macOS; there the notifications go through osascript instead
+        threading.Thread(target=tray, daemon=True).start()
     if watch:
-        threading.Thread(target=watch_updates, args=(server, url, icon_holder), daemon=True).start()
+        if WINDOWS:  # the self-update rebuilds with start.ps1 and restarts with Windows process flags
+            threading.Thread(target=watch_updates, args=(server, url, icon_holder), daemon=True).start()
         threading.Thread(target=watch_daily, args=(server, url, icon_holder), daemon=True).start()
     try:
         server.run()
@@ -450,6 +525,8 @@ def main() -> None:
     sys.stdout = sys.stderr = LOG.open('a', encoding='utf-8', buffering=1)
     after_update = '--after-update' in sys.argv[1:]
     background = '--background' in sys.argv[1:]
+    if sys.platform == 'darwin':
+        os.environ['PATH'] = merged_path(os.environ.get('PATH', ''), login_path())
     # One launcher at a time. After an update the old one may still be exiting, so wait for it a little.
     mutex = acquire_mutex(wait_seconds=30 if after_update else 0)
     if not mutex:

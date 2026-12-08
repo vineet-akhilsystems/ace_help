@@ -97,11 +97,11 @@ starts at your start time (or when the PC is switched on); rows run one after an
 
 When a reviewed timesheet has rows without a ticket:
 
-- **Create & save tickets** — saves one ticket per untagged row in a single click and tags the rows. Status is
-  `Completed` unless the text says the work is still in progress. If any draft has a problem, nothing is saved and the
-  drafts stay on **Create tasks** for review.
-- **Create tickets** — opens the drafts on **Create tasks** so you can review them first. Each saved ticket's number
-  goes straight onto its timesheet row. (With **Fill only**, save each tab yourself, then **Link saved tickets**.)
+- **Review & create tickets** — drafts one ticket per untagged row and opens them on **Create tasks**. Status starts
+  as `Completed` unless the text says the work is still in progress; you can change the status, client or anything
+  else. Nothing is saved until you press **Create selected in ACE**. When every ticket is saved, the app goes back to
+  your Timesheet day with each row tagged with its new number. (With **Fill only**, save each tab yourself, then
+  **Link saved tickets**.)
 
 ### Create tasks
 
@@ -169,8 +169,8 @@ results.
 
 - **Timesheets are saved only if you turn on "Save timesheets in ACE automatically" in Settings**, after every row is
   checked; the app then re-reads the date to confirm. Otherwise you save each day in ACE yourself.
-- **Tickets are saved only** when you tick them and choose **Create selected in ACE**, with two exceptions you
-  trigger yourself: **Create & save tickets** on the Timesheet tab, and **Ticket assignment** once it's switched on.
+- **Tickets are saved only** when you tick them and choose **Create selected in ACE**, with one exception you
+  trigger yourself: **Ticket assignment** once it's switched on.
 - Every fill and save is recorded in `runtime\audit.jsonl` (fills marked unsubmitted; saves marked submitted, with
   ACE's reply).
 - The app checks the ACE grid before adding rows and verifies each new row against the plan.

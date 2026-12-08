@@ -274,10 +274,11 @@ def test_git_never_asks_for_credentials(monkeypatch):
     assert seen['command'] == ['git', 'rev-parse', '--abbrev-ref', 'HEAD']
     assert seen['env']['GIT_TERMINAL_PROMPT'] == '0' and seen['env']['GCM_INTERACTIVE'] == 'never'
     assert seen['env'].get('PATH') == launcher.os.environ.get('PATH')
-    assert seen['creationflags'] == launcher.NO_WINDOW['creationflags']
+    assert seen.get('creationflags') == launcher.NO_WINDOW.get('creationflags')
 
 
-def test_only_one_launcher_at_a_time():
+def test_only_one_launcher_at_a_time(monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, 'RUNTIME', tmp_path)  # the lock file outside Windows
     name = 'Local\\ACEAssistantLauncherTest-' + str(launcher.os.getpid())
     first = launcher.acquire_mutex(name)
     assert first
@@ -309,7 +310,7 @@ class FakeClient:
         return True
 
 
-def run_watch(monkeypatch, tmp_path, client, outcomes, wanted=True, ticks=1):
+def run_watch(monkeypatch, tmp_path, client, outcomes, wanted=True, ticks=1, reminders=()):
     from datetime import datetime
     from backend import daily_watch
     sent, opened, calls, synced = [], [], [], []
@@ -319,6 +320,7 @@ def run_watch(monkeypatch, tmp_path, client, outcomes, wanted=True, ticks=1):
     monkeypatch.setattr(launcher.autostart, 'is_enabled', lambda **kw: not wanted)
     monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: not wanted)
     monkeypatch.setattr(launcher, 'run_once', lambda *a, **kw: calls.append(a) or outcomes)
+    monkeypatch.setattr(launcher, 'remind_unfilled', lambda *a, **kw: list(reminders))
     rounds = iter([True] * ticks + [False])
     launcher.watch_daily(None, 'http://x', {'icon': 'ICON'}, pause=lambda s, d: next(rounds),
                          now=lambda: datetime(2026, 12, 1, 19, 30), client=client,
@@ -365,11 +367,64 @@ def test_watch_daily_survives_a_bad_tick(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher.autostart, 'is_enabled', lambda **kw: True)
     monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: True)
     monkeypatch.setattr(launcher, 'run_once', run_once)
+    monkeypatch.setattr(launcher, 'remind_unfilled', lambda *a, **kw: [])
     sent, rounds = [], iter([True, True, False])
     from datetime import datetime
     launcher.watch_daily(None, 'http://x', {}, pause=lambda s, d: next(rounds), now=lambda: datetime(2026, 12, 1, 19, 30),
                          client=FakeClient(True), open_url=lambda u: None, send=lambda *a: sent.append(a))
     assert len(sent) == 1
+
+
+def test_watch_daily_reminds_and_opens_the_app_only_when_no_page_is_open(monkeypatch, tmp_path):
+    from datetime import date
+    from backend.daily_watch import Outcome
+    reminder = [Outcome(date(2026, 11, 30), 'remind_draft')]
+    sent, opened, calls, synced = run_watch(monkeypatch, tmp_path, FakeClient(False), [], reminders=reminder)
+    assert len(sent) == 1 and 'You have not filled ACE for Mon 30 Nov' in sent[0][0]
+    assert opened == ['http://x/?review=2026-11-30']
+    client = FakeClient(True)
+    sent, opened, calls, synced = run_watch(monkeypatch, tmp_path, client, [], reminders=reminder)
+    assert len(sent) == 1 and opened == [] and client.reviewed == []  # an open page is never switched
+    sent, opened, calls, synced = run_watch(monkeypatch, tmp_path, FakeClient(False), [], reminders=reminder)
+    assert len(sent) == 1 and opened == []  # the day was opened once already today: only the notification
+
+
+def test_a_failing_reminder_still_reports_the_drafts(monkeypatch, tmp_path):
+    from datetime import date
+    from backend.daily_watch import Outcome
+
+    def boom(*a, **kw):
+        raise RuntimeError('x')
+    monkeypatch.setattr(launcher, 'daily_wanted', lambda: True)
+    monkeypatch.setattr(launcher, 'STATE_FILE', tmp_path / 'daily_watch.json')
+    monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: True)
+    monkeypatch.setattr(launcher, 'run_once', lambda *a, **kw: [Outcome(date(2026, 12, 1), 'drafted')])
+    monkeypatch.setattr(launcher, 'remind_unfilled', boom)
+    sent = []
+    launcher.watch_tick('http://x', {}, lambda: __import__('datetime').datetime(2026, 12, 2, 9, 30), FakeClient(True),
+                        lambda u: None, lambda *a: sent.append(a))
+    assert len(sent) == 1
+
+
+def test_login_path_and_merge():
+    class Done:
+        returncode, stdout = 0, f'Welcome banner {launcher.PATH_MARK}x\n{launcher.PATH_MARK}/opt/homebrew/bin:/usr/bin'
+    seen = {}
+    assert launcher.login_path(run=lambda cmd, **kw: seen.update(cmd=cmd) or Done()) == '/opt/homebrew/bin:/usr/bin'
+    assert seen['cmd'][1] == '-ilc' and launcher.PATH_MARK in seen['cmd'][2]
+    Done.stdout = 'no marker: the profile failed'
+    assert launcher.login_path(run=lambda cmd, **kw: Done()) is None
+    Done.stdout = launcher.PATH_MARK + '/usr/bin'
+    Done.returncode = 1
+    assert launcher.login_path(run=lambda cmd, **kw: Done()) is None
+
+    def broken(cmd, **kw):
+        raise OSError('no shell')
+    assert launcher.login_path(run=broken) is None
+    sep = launcher.os.pathsep
+    assert launcher.merged_path(sep.join(['/usr/bin', '/bin']), sep.join(['/opt/homebrew/bin', '/usr/bin'])) == (
+        sep.join(['/usr/bin', '/bin', '/opt/homebrew/bin']))
+    assert launcher.merged_path('/usr/bin', None) == '/usr/bin'
 
 
 def tick_autostart(monkeypatch, wanted, enabled, current):

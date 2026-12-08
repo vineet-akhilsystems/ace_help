@@ -3,6 +3,13 @@
 import {updateNote} from './settings';
 
 export const WHATS_NEW = [
+  {date: '2026-12-08', title: 'Check timesheet tickets before they are created', items: [
+    'Review & create tickets on the Timesheet now opens the drafts on Create tasks, so you can change the status, client or anything else first.',
+    'Nothing is saved in ACE until you press Create selected in ACE.',
+    'Once the tickets are saved, the app goes back to your timesheet day with the rows tagged, ready to fill.',
+    'If a past working day is still empty in ACE, you get a reminder every 30 minutes until 11:00, then every hour until your day ends.',
+    'The app now also runs in the background on a Mac, with the same daily drafts and notifications.',
+  ]},
   {date: '2026-12-04', title: 'A client for each timesheet row', items: [
     'Each row in your plan now has its own client and module, so one day can cover work for several clients.',
     'A row with a ticket takes the ticket\'s client; other rows take the client their description names, and you can change it before filling.',

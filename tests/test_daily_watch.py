@@ -667,3 +667,102 @@ def test_in_use_messages_singular_and_plural():
         "Tue 01 Dec and Wed 02 Dec are open in ACE Assistant with your changes, so they were not filled "
         "automatically. Press Fill when you're done.")
     assert review_day([Outcome(d1, 'auto_in_use')]) is None  # the day is already open on screen
+
+
+class RemindClient:
+    """ACE status per day ('missing' unless set) and the stored drafts; records each ACE check."""
+
+    def __init__(self, statuses=None, drafted=(), default='missing'):
+        self.statuses, self.drafted, self.default, self.checks = dict(statuses or {}), list(drafted), default, []
+
+    def check_day(self, day):
+        self.checks.append(day)
+        status = self.statuses.get(day, self.default)
+        return None if status is None else {'status': status}
+
+    def drafts(self):
+        return [{'date': d.isoformat()} for d in self.drafted]
+
+
+TUE = date(2026, 12, 8)  # the last 3 working days before it: Fri 04, Sat 05, Mon 07 (Sunday is off)
+PAST = [date(2026, 12, 4), date(2026, 12, 5), date(2026, 12, 7)]
+
+
+def remind(client, state, hh, mm=0, told=()):
+    return daily_watch.remind_unfilled(client, at(TUE, hh, mm), TUE, '09:45', state, told)
+
+
+def test_remind_slots_every_half_hour_until_11_then_hourly():
+    slot = lambda hh, mm: daily_watch.remind_slot(at(TUE, hh, mm), '09:45')
+    assert slot(9, 14) is None
+    assert [slot(9, 15), slot(9, 29), slot(9, 30), slot(10, 59)] == ['09:00', '09:00', '09:30', '10:30']
+    assert [slot(11, 0), slot(11, 59), slot(12, 5)] == ['11:00', '11:00', '12:00']
+
+
+def test_unfilled_days_are_reminded_once_a_slot_until_filled():
+    client = RemindClient({PAST[0]: 'filled', PAST[1]: 'leave'}, drafted=[PAST[2]])
+    state = {'done': [], 'tries': {}}
+    assert remind(client, state, 9, 40) == [Outcome(PAST[2], 'remind_draft')]
+    assert remind(client, state, 9, 45) == []  # same slot: told already, ACE not read again
+    assert len(client.checks) == 3
+    assert remind(client, state, 10, 0) == [Outcome(PAST[2], 'remind_draft')]
+    assert client.checks[3:] == [PAST[2]]  # a filled or leave day is not checked again today
+    client.statuses[PAST[2]] = 'filled'
+    assert remind(client, state, 10, 30) == []
+
+
+def test_reminders_after_11_say_the_day_is_overdue_and_stop_at_the_end_of_the_shift():
+    client = RemindClient({PAST[0]: 'filled', PAST[1]: 'filled'})
+    state = {'done': [], 'tries': {}}
+    assert remind(client, state, 11, 5) == [Outcome(PAST[2], 'overdue_empty')]
+    assert remind(client, state, 11, 50) == []
+    assert remind(client, state, 12, 0) == [Outcome(PAST[2], 'overdue_empty')]
+    assert remind(client, {'done': [], 'tries': {}}, 19, 0) == []  # shift over (09:45 + 9:15)
+
+
+def test_partly_filled_days_get_the_partial_reminder_once_a_day():
+    client = RemindClient({PAST[0]: 'partial', PAST[1]: 'filled', PAST[2]: 'filled'})
+    state = {'done': [], 'tries': {}}
+    assert remind(client, state, 9, 30) == [Outcome(PAST[0], 'partial')]
+    assert remind(client, state, 10, 0) == [] and len(client.checks) == 3
+
+
+def test_days_already_reported_this_tick_count_as_reminded():
+    client = RemindClient(drafted=PAST)
+    state = {'done': [], 'tries': {}}
+    assert remind(client, state, 9, 20, told={PAST[2]}) == [Outcome(PAST[0], 'remind_draft'),
+                                                           Outcome(PAST[1], 'remind_draft')]
+    assert PAST[2] not in client.checks
+
+
+def test_busy_ace_counts_nothing_and_unreadable_ace_waits_for_the_next_slot():
+    client = RemindClient(default='busy')
+    state = {'done': [], 'tries': {}}
+    assert remind(client, state, 9, 30) == [] and state['done'] == []
+    client = RemindClient(default=None)
+    assert remind(client, state, 9, 30) == [] and len(client.checks) == 1  # one sign-in attempt, then stop
+    assert remind(client, state, 9, 35) == [] and len(client.checks) == 1  # the rest of the slot is spent
+    assert remind(client, state, 10, 0) == [] and len(client.checks) == 2  # one attempt in the next slot
+
+
+def test_the_app_is_opened_for_the_first_reminder_of_each_day_only():
+    state = {'done': [], 'tries': {}}
+    first = [Outcome(PAST[2], 'remind_draft'), Outcome(PAST[1], 'remind_empty'), Outcome(PAST[0], 'partial')]
+    assert daily_watch.first_reminder_day(first, state, TUE) == PAST[1]
+    assert daily_watch.first_reminder_day(first, state, TUE) == PAST[2]
+    assert daily_watch.first_reminder_day(first, state, TUE) is None  # partial days are finished in ACE itself
+    assert daily_watch.first_reminder_day(first, state, TUE + timedelta(days=1)) == PAST[1]  # a new day
+
+
+def test_reminder_messages():
+    d1, d2 = date(2026, 12, 7), date(2026, 12, 5)
+    assert message([Outcome(d1, 'remind_draft')]) == (
+        'You have not filled ACE for Mon 07 Dec. The draft is ready: review it and press Fill before 11:00.')
+    assert message([Outcome(d1, 'remind_empty'), Outcome(d2, 'remind_empty')]) == (
+        'You have not filled ACE for Sat 05 Dec and Mon 07 Dec. Open ACE Assistant and type or speak your days '
+        'before 11:00.')
+    assert message([Outcome(d1, 'overdue_draft')]) == (
+        'ACE is still not filled for Mon 07 Dec, which was due by 11:00. The draft is ready: review it and press Fill.')
+    assert message([Outcome(d1, 'overdue_empty'), Outcome(d2, 'overdue_empty')]) == (
+        'ACE is still not filled for Sat 05 Dec and Mon 07 Dec, which were due by 11:00. Open ACE Assistant and type '
+        'or speak your days.')
