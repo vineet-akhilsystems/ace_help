@@ -241,6 +241,11 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   pair creates the tickets, default `ACE_AGENT`) and `ACE_ASSIGN_SHEET_URL` (the Bug List sheet link). Read settings with `backend.config.setting()`, never `os.environ` directly
   (Windows defines `USERNAME` itself).
 - `runtime/` (gitignored) holds all state: login, caches, audit log, screenshots, agent drafts, `port.json`.
+- PowerShell helpers that run a program with the caller's words (`Invoke-Native`, `Invoke-Git` in
+  `setup/run-step.ps1`) must not have a `param()` block: PowerShell binds the program's own switches to it by prefix
+  (winget's `-e` became `-Exe`, and Setup stopped at "Git could not be installed" on 2026-12-08). `setup/test-run-step.ps1`
+  checks this on Windows PowerShell 5.1 in `.github/workflows/windows.yml`, which also builds Setup.exe (artifact
+  `ace-assistant-setup`). Rebuild and commit `setup/ACE Assistant Setup.exe` whenever `run-step.ps1` or the `.iss` changes.
 - In the Bash tool, heredoc Python with `\b`, `\n` etc. inside string literals gets mangled; use the Edit tool for
   code containing backslashes.
 - Design docs and plans live in `docs/superpowers/` (specs, plans).
