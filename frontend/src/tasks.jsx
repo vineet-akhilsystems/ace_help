@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {api} from './api';
-import {autoMarkDone, autoSaveIssues, taskIssues, snapOption, markDone, completionIssues, aceTask, groupIssues, TASK_REQUIRED, syncStatusNote, STATUS_NOTES, ownWorkDefaults} from './plan';
+import {autoMarkDone, backToTimesheet, taskIssues, snapOption, markDone, completionIssues, aceTask, groupIssues, TASK_REQUIRED, syncStatusNote, STATUS_NOTES, ownWorkDefaults} from './plan';
 import {useRecorder} from './recorder';
 import {readStored, writeStored} from './agent';
 import {PageHeader, Stepper} from './layout';
@@ -87,19 +87,14 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
     if (!batchOpen()) draft(ideaNotes.notes, true);
   }, [ideaNotes]);
   // "Create tickets" on the Timesheet tab: one draft per untagged row, linked back to that row.
-  // The drafts are saved in ACE straight away when nothing is missing; otherwise they stay here for review.
+  // Nothing is saved here: you check and change the drafts, then press Create selected in ACE.
   useEffect(() => {
     if (!ticketJob || ranJob.current === ticketJob.at || batchOpen()) return;
     ranJob.current = ticketJob.at;
     work('Drafting tickets for your timesheet…', async () => {
       const res = await api('/tasks/from-timesheet', {days:ticketJob.rows});
       const opts = options || (await api('/task-options')).options;
-      const list = autoMarkDone(asked(res.tasks), opts?.status);
-      load(list); setKnown(res.known);
-      const found = autoSaveIssues(list, opts);
-      if (found.length) {setError('Not saved: ' + groupIssues(found).join(' ')); return;}
-      setBusy('Creating and saving tickets in ACE…');
-      await sendNow(true, list, opts);
+      load(autoMarkDone(asked(res.tasks), opts?.status)); setKnown(res.known);
     });
   }, [ticketJob]);
   useEffect(() => {try {localStorage.setItem(DEFAULTS_KEY, JSON.stringify(defaults));} catch {}}, [defaults]);
@@ -141,7 +136,9 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
       linkedTicket:t.link && outcomes[i].ticket ? outcomes[i].ticket : t.linkedTicket} : t));
     const links = res.tasks.filter(r => r.ticket && list[sent[r.index - 1]].link)
       .map(r => ({...list[sent[r.index - 1]].link, ticket:r.ticket}));
-    if (links.length) onLinked({links, tickets:res.tickets || []}, false);
+    // Once every timesheet row has its ticket, go back to that day on the Timesheet tab to fill it.
+    const back = save && backToTimesheet(sent.map(i => list[i]), sent.map((_, k) => res.tasks.find(r => r.index === k + 1)));
+    if (links.length) onLinked({links, tickets:res.tickets || []}, back);
     if (res.notStarted?.length) setError(`${res.stopped ? 'Stopped by you' : 'Stopped after a problem'}; ticket ${res.notStarted.map(n => sent[n - 1] + 1).join(', ')} not started.`);
     setTimeout(() => document.querySelector('.panel.result')?.scrollIntoView({behavior:'smooth'}), 150);
   };
@@ -167,7 +164,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
   return <div className="app">
     {modeSwitch}
     <PageHeader title="Create tasks"
-      description={`Turn your notes into ACE tickets assigned to ${meta.assignee || 'you'}. A ticket is saved only when you press Create selected in ACE (or Create & save in the Timesheet).`}>
+      description={`Turn your notes into ACE tickets assigned to ${meta.assignee || 'you'}. A ticket is saved only when you press Create selected in ACE.`}>
       <Stepper steps={['Describe', 'Review', 'Create in ACE']} current={filled ? 2 : tasks.length ? 1 : 0}/>
     </PageHeader>
 
@@ -223,7 +220,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
             <p>Describe one or more tickets on the left and click <b>Draft tasks</b>. Each draft is matched to the exact ACE client, module and status names. You can edit everything before filling.</p>
             <div className="standby-tips">
               <span className="tip-badge">Safe</span>
-              <small>You review every field and tick the tickets you want. Only then does <b>Create selected in ACE</b> fill, check and save each one with <b>{meta.assignee || 'you'}</b> ticked in Assign To. The exception is <b>Create &amp; save tickets</b> on the Timesheet tab: it saves all its drafts at once, without review, unless something is missing.</small>
+              <small>You review every field and tick the tickets you want. Only then does <b>Create selected in ACE</b> fill, check and save each one with <b>{meta.assignee || 'you'}</b> ticked in Assign To. Tickets for your timesheet rows work the same way, and once they are saved you go back to the Timesheet with the rows tagged.</small>
             </div>
           </div>
         )}
@@ -245,6 +242,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
               </div>
             </div>
             {covered > 0 && <p className="hint">{covered} {covered===1?'piece of work is':'pieces of work are'} already covered by a ticket assigned to you, so {covered===1?'it starts':'they start'} unticked, except for Timesheet tickets, which are all ticked. A new ticket is created only for a ticked one.</p>}
+            {tasks.some(t => t.link && !finished(t)) && <p className="hint">These drafts are for your timesheet rows. Change anything you need, tick the ones to create and press Create selected in ACE. Nothing is saved before that. Once they are saved you go back to the Timesheet with the rows tagged.</p>}
             <div className="plans-scroll-area">
               {tasks.map((t, i) => {
                 const off = locked || finished(t);

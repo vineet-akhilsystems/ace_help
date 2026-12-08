@@ -17,6 +17,17 @@ calls `POST /review` (the page reads `pendingReview`), otherwise it opens `/?rev
 presses Fill. `daily_wanted()` (login saved and `ACE_REMINDER` on) also decides whether `backend/autostart.py` keeps
 the sign-in entry, which runs `ace_assistant.pyw --background` (no browser). State: `runtime/daily_watch.json`.
 
+## Reminders until a past day is filled
+
+After the drafts (and auto-fill), `watch_tick` calls `daily_watch.remind_unfilled`: for each of the last 3 working
+days it reads ACE once a slot (`remind_slot`: every 30 min from day start − 0:30 until `FILL_BY` 11:00, then hourly,
+none after the shift ends) and reports `remind_draft`/`remind_empty` (before 11:00) or `overdue_draft`/`overdue_empty`
+(after), or `partial` (once a day). State items: `remind:<today>:<day>@HH:MM` per slot, `quiet:<today>:<day>` once
+a day is filled/leave/partial (no more reads that day), `opened:<today>:<day>` once its review page was opened. Days
+the same tick already reported count as reminded. Busy ACE: nothing counted; unreadable ACE: the whole slot is spent
+(one sign-in per slot). With no app page open, the first reminder of a day opens `/?review=DAY`; later ones only
+notify, and an open page is never switched. Tests: the `remind` tests in `test_daily_watch.py` and `test_launcher.py`.
+
 ## Auto-fill (opt-in, `ACE_AUTO_FILL`)
 
 After `run_once`, `watch_tick` calls `daily_watch.fill_overdue` when `ACE_AUTO_FILL` and auto-save are both on and the
@@ -55,6 +66,10 @@ Frontend: `cd frontend; npm test; npm run build`. Tests must stub the clock, reg
    (`reg query` it; its command is `...\pythonw.exe ...\ace_assistant.pyw --background`). Switching the daily draft
    off in Settings removes it at once (an `.env` edit: within a tick); an entry with an old command is rewritten. For autostart only: macOS
    `~/Library/LaunchAgents/com.akhilsystems.ace-assistant.plist`, Linux `~/.config/autostart/ace-assistant.desktop`.
+5. macOS: `launchctl print gui/$(id -u)/com.akhilsystems.ace-assistant` shows `state = running`. launchd caches the
+   loaded plist, so after it changes run `launchctl bootout gui/$(id -u)/com.akhilsystems.ace-assistant` and
+   `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.akhilsystems.ace-assistant.plist` (`kickstart` reruns
+   the old definition). To see a crash before the log opens, add a `StandardErrorPath` key for one run.
 
 ## Pitfalls
 

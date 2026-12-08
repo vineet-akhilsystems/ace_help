@@ -8,7 +8,7 @@ description: Use when the user asks to create, draft or fill ACE tickets/tasks (
 ## Overview
 
 An ACE ticket is created on the New Task form (`/Tasks/TaskPageN.aspx?Mpg=P171`). The user reviews every field
-before anything reaches ACE, and ACE gets **saved only for tickets the user ticked and explicitly asked to create**, except the Timesheet "Create & save tickets" path (step 6).
+before anything reaches ACE, and ACE gets **saved only for tickets the user ticked and explicitly asked to create**. That includes the Timesheet "Review & create tickets" path (step 6).
 
 ## Field values for the user's own work
 
@@ -42,15 +42,15 @@ Working days are Monday–Saturday; only Sunday is off.
    ("Create selected in ACE"); `POST /tasks/fill` ("Fill only") fills and verifies without saving.
 5. After Save ACE shows green "Saved" and clears the form, with **no ticket number**. Find the new ASPL number in
    the Assigned list by description (`match_new_tickets`) and report it.
-6. **Exception (asked for by the user, 2026-11-25):** Timesheet → "Create & save tickets" drafts one ticket per
-   untagged row (`/tasks/from-timesheet`) and saves them with `/tasks/create` in one click, then tags the rows. Status
-   is `Completed` unless `stillInProgress(description)` (`frontend/src/plan.js`) says the work is still going on, then
-   `Open`. If any draft has a problem (`autoSaveIssues`) nothing is saved and the drafts stay on Create tasks. Ticket
-   ideas and dictated notes still use the review, tick, "Create selected in ACE" flow.
+6. **Timesheet → "Review & create tickets"** drafts one ticket per untagged row (`/tasks/from-timesheet`) and opens
+   them on Create tasks. Status starts as `Completed` unless `stillInProgress(description)` (`frontend/src/plan.js`)
+   says the work is still going on, then `Open`; the user can change anything. Nothing is saved until they press
+   "Create selected in ACE". When every row's ticket has its number (`backToTimesheet`), the rows are tagged and the
+   app returns to the Timesheet day. (Until 2026-12-08 this saved in one click; the user asked for a review first.)
 
 ## Never
 
-- Save a ticket the user didn't select (except the Create & save tickets path in step 6), or save a ticket whose description matches one already saved or in ACE (the duplicate guard in `TaskCreator`
+- Save a ticket the user didn't select, or save a ticket whose description matches one already saved or in ACE (the duplicate guard in `TaskCreator`
   blocks it). Timesheets are saved only by `/fill` with `ACE_TIMESHEET_AUTOSAVE` on, never from ticket code.
 - Re-save a ticket after an unclear result: check the user's Assigned list first, or ACE gets a duplicate.
 - Write file names, paths or commit hashes into the description.

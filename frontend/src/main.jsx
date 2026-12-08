@@ -573,8 +573,8 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse
 
             {untaggedCount > 0 && !fillAttempted && (
               <div className="draft-notice panel ticket-gap">
-                <span><b>{untaggedCount} {untaggedCount===1?'task has':'tasks have'} no ticket.</b> Create and save a ticket for each in ACE, assigned to you, and tag these rows with the new numbers.</span>
-                <button className="primary" disabled={!!busy} onClick={() => onCreateTickets(untagged)}>Create &amp; save tickets ↗</button>
+                <span><b>{untaggedCount} {untaggedCount===1?'task has':'tasks have'} no ticket.</b> Draft a ticket for each, check them on Create tasks and create them in ACE; you come back here with the rows tagged.</span>
+                <button className="primary" disabled={!!busy} onClick={() => onCreateTickets(untagged)}>Review &amp; create tickets ↗</button>
               </div>
             )}
             {linkNotice && <p className="hint">{linkNotice}</p>}
