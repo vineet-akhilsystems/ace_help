@@ -62,7 +62,7 @@ const
   DanceSize = 160;
 
 var
-  DanceImages: array[0..7] of TBitmapImage;
+  DanceImage: TBitmapImage;
   DanceText: TNewStaticText;
   DanceFrame, DanceTicks, DanceLine: Integer;
   DanceTimer: LongWord;
@@ -88,11 +88,17 @@ begin
   end;
 end;
 
+function DanceFile(Frame: Integer): String;
+begin
+  Result := ExpandConstant('{tmp}\frame' + IntToStr(Frame) + '.bmp');
+end;
+
+{ One image whose picture is replaced each tick: a new bitmap always repaints, also while a step runs
+  (hiding and showing separate images did not). }
 procedure DanceStep(Wnd: HWND; Msg: UINT; IDEvent: UINT_PTR; Time: DWORD);
 begin
-  DanceImages[DanceFrame].Visible := False;
   DanceFrame := (DanceFrame + 1) mod DanceFrames;
-  DanceImages[DanceFrame].Visible := True;
+  DanceImage.Bitmap.LoadFromFile(DanceFile(DanceFrame));
   DanceTicks := DanceTicks + 1;
   if DanceTicks mod LineEvery = 0 then
   begin
@@ -113,15 +119,12 @@ begin
   if Size > ScaleY(DanceSize) then
     Size := ScaleY(DanceSize);
   for I := 0 to DanceFrames - 1 do
-  begin
     ExtractTemporaryFile('frame' + IntToStr(I) + '.bmp');
-    DanceImages[I] := TBitmapImage.Create(WizardForm);
-    DanceImages[I].Parent := Page;
-    DanceImages[I].SetBounds(0, Top, Size, Size);
-    DanceImages[I].Stretch := True;
-    DanceImages[I].Bitmap.LoadFromFile(ExpandConstant('{tmp}\frame' + IntToStr(I) + '.bmp'));
-    DanceImages[I].Visible := I = 0;
-  end;
+  DanceImage := TBitmapImage.Create(WizardForm);
+  DanceImage.Parent := Page;
+  DanceImage.SetBounds(0, Top, Size, Size);
+  DanceImage.Stretch := True;
+  DanceImage.Bitmap.LoadFromFile(DanceFile(0));
   DanceText := TNewStaticText.Create(WizardForm);
   DanceText.Parent := Page;
   DanceText.AutoSize := False;
