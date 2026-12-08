@@ -26,7 +26,10 @@ function Test-Online {
 function Invoke-Native {
     # Programs like git write normal progress to stderr; Windows PowerShell would treat that as an error, so only the
     # exit code decides. Returns everything the program printed.
-    param([string]$Exe, [Parameter(ValueFromRemainingArguments)]$Arguments)
+    # No param() block on purpose: with one, PowerShell binds a program's own switches to it by prefix (winget's `-e`
+    # became -Exe, so Setup tried to run "--silent"). $args passes every word to the program untouched.
+    $Exe, $Arguments = $args
+    $Arguments = @($Arguments | Where-Object { $null -ne $_ })
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try { $out = & $Exe @Arguments 2>&1 | ForEach-Object { "$_" } } finally { $ErrorActionPreference = $previous }
@@ -34,9 +37,9 @@ function Invoke-Native {
     if ($LASTEXITCODE -ne 0) { throw "$Exe $($Arguments[0]) failed: $(($out | Select-Object -Last 15) -join [Environment]::NewLine)" }
     $out
 }
-function Invoke-Git { param([Parameter(ValueFromRemainingArguments)]$Arguments)
+function Invoke-Git {  # no param() block, for the same reason as Invoke-Native (git -C ...)
     $env:GIT_TERMINAL_PROMPT = '0'
-    Invoke-Native git @Arguments | Out-Null
+    Invoke-Native git @args | Out-Null
 }
 
 Start-Transcript -Path $log -Append | Out-Null
@@ -49,7 +52,7 @@ try {
                 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
                     throw 'This PC is missing "App Installer" (winget). Install it from the Microsoft Store, then run Setup again.'
                 }
-                try { Invoke-Native winget install --id Git.Git -e --silent --accept-package-agreements --accept-source-agreements | Out-Null }
+                try { Invoke-Native winget install --id Git.Git --exact --silent --accept-package-agreements --accept-source-agreements | Out-Null }
                 catch { Write-Host "winget: $_" }  # judged below by whether git is there now
                 Update-Path
             }

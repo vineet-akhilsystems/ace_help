@@ -13,6 +13,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the Setup check below reads an older, known-broken run-step.ps1 from history
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -28,3 +30,30 @@ jobs:
           }
       - name: Real Windows checks (mutex, Run key, tray notification, app start, reminder)
         run: python tests/windows_smoke.py
+      - name: Setup helpers on Windows PowerShell 5.1 (the broken version fails, this one passes)
+        shell: powershell
+        run: |
+          git show c201e91:setup/run-step.ps1 | Set-Content -Encoding ASCII "$env:RUNNER_TEMP\old-run-step.ps1"
+          powershell -NoProfile -ExecutionPolicy Bypass -File setup\test-run-step.ps1 -Script "$env:RUNNER_TEMP\old-run-step.ps1"
+          if ($LASTEXITCODE -eq 0) { Write-Host 'The old run-step.ps1 should fail this check'; exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File setup\test-run-step.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Setup step "git" runs end to end
+        shell: powershell
+        run: |
+          $state = Join-Path $env:RUNNER_TEMP 'setup-state'
+          powershell -NoProfile -ExecutionPolicy Bypass -File setup\run-step.ps1 -Step git -State $state
+          Get-Content (Join-Path $state 'install.log')
+          if (Test-Path (Join-Path $state 'error.txt')) { Get-Content (Join-Path $state 'error.txt'); exit 1 }
+      - name: Build ACE Assistant Setup.exe
+        shell: powershell
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+                    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { choco install innosetup -y --no-progress | Out-Host; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc setup\ace-assistant.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ace-assistant-setup
+          path: setup/ACE Assistant Setup.exe
