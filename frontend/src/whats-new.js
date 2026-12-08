@@ -3,6 +3,10 @@
 import {updateNote} from './settings';
 
 export const WHATS_NEW = [
+  {date: '2026-12-08', title: 'Leave and filled days are kept safe', items: [
+    'Days you mark as leave and the days found filled in ACE are now kept even when Windows or another program holds the file for a moment.',
+    'If a check of ACE fails, a day already found filled stays filled instead of showing "Could not check ACE".',
+  ]},
   {date: '2026-12-08', title: 'Check timesheet tickets before they are created', items: [
     'Review & create tickets on the Timesheet now opens the drafts on Create tasks, so you can change the status, client or anything else first.',
     'Nothing is saved in ACE until you press Create selected in ACE.',

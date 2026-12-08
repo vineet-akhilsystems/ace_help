@@ -1,4 +1,8 @@
 import json
+import os
+import shutil
+import tempfile
+import time
 from datetime import date, datetime, timedelta, timezone
 from backend.app_rules import clock, is_working_day
 import asyncio
@@ -13,6 +17,12 @@ CACHE = RUNTIME / 'status_cache.json'
 LEAVE = RUNTIME / 'leave_days.json'
 # A month check started while ACE is reading tickets or form lists waits this long for it instead of failing.
 WAIT_SECONDS = 120
+# A saved file another program holds for a moment (antivirus, backup, sync on Windows) is tried this often.
+RETRIES, RETRY_SECONDS = 5, 0.2
+
+
+class StoredFileError(OSError):
+    """A saved file exists but could not be read, so nothing was changed (saving now would lose what it holds)."""
 
 
 def saved_minutes(rows):
@@ -81,18 +91,77 @@ def dates_to_scan(days, cache, leave, full):
     return chosen
 
 
-def read_json(path, default):
-    try:
-        return json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+def backup(path):
+    return path.with_suffix(path.suffix + '.bak')
+
+
+def _load(path):
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def read_json(path, default, strict=False):
+    """The saved value, or `default` when nothing was saved yet. A file another program holds for a moment is tried
+    again; a damaged or missing one gives way to its last good copy (.bak, so a deleted file comes back from it). If
+    both fail: `default`, or with strict StoredFileError, so a read-modify-write never saves an empty start over the
+    data."""
+    if not path.exists() and not backup(path).exists():
         return default
+    for attempt in range(RETRIES):
+        try:
+            return _load(path)
+        except (FileNotFoundError, ValueError):  # gone or damaged: waiting will not help
+            break
+        except OSError:  # held by another program (antivirus, backup, sync): try again shortly
+            if attempt < RETRIES - 1:
+                time.sleep(RETRY_SECONDS)
+    try:
+        value = _load(backup(path))
+        print(f'[status] {path.name} could not be read; using its last good copy', flush=True)
+        return value
+    except (OSError, ValueError):
+        pass
+    print(f'[status] {path.name} and its copy could not be read', flush=True)
+    if strict:
+        raise StoredFileError(f'Could not read {path}, so nothing was changed. Close any program using it and '
+                              'try again.')
+    return default
+
+
+def _temp_beside(path):
+    """A fresh temp file next to `path` (same folder, so the final replace is atomic; unique, so two writers never
+    share one)."""
+    handle, name = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=path.parent)
+    os.close(handle)
+    return type(path)(name)
 
 
 def write_json(path, value):
+    """Saves atomically (a crash leaves the old file or the new one, never half of one), keeps the previous good
+    version as .bak, and retries while Windows reports the file in use."""
     path.parent.mkdir(exist_ok=True)
-    temp = path.with_suffix('.tmp')
-    temp.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding='utf-8')
-    temp.replace(path)
+    temp = copy = None
+    try:
+        temp = _temp_beside(path)
+        temp.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding='utf-8')
+        try:
+            _load(path)
+            copy = _temp_beside(path)
+            shutil.copyfile(path, copy)
+            copy.replace(backup(path))  # whole or not at all, like the file itself
+        except (OSError, ValueError):  # no file yet, or a damaged one that must not replace the last good copy
+            pass
+        for attempt in range(RETRIES):
+            try:
+                temp.replace(path)
+                return
+            except PermissionError:
+                if attempt == RETRIES - 1:
+                    raise
+                time.sleep(RETRY_SECONDS)
+    finally:  # a temp file left by a failure must not pile up in runtime/
+        for leftover in (temp, copy):
+            if leftover is not None:
+                leftover.unlink(missing_ok=True)
 
 
 def read_audit(path=None):
@@ -113,12 +182,21 @@ def read_audit(path=None):
     return latest
 
 
-def leave_days():
-    return set(read_json(LEAVE, []))
+def failed_check(previous, error, stamp):
+    """The cache entry after a failed ACE read: the last good reading stays (a filled day stays filled) with the
+    error noted, so the next check tries the day again."""
+    if previous and 'minutes' in previous:
+        kept = {k: previous[k] for k in ('minutes', 'rows', 'checkedAt') if k in previous}
+        return {**kept, 'error': error, 'errorAt': stamp}
+    return {'error': error, 'checkedAt': stamp}
+
+
+def leave_days(strict=False):
+    return set(read_json(LEAVE, [], strict))
 
 
 def set_leave(day, on):
-    days = leave_days()
+    days = leave_days(strict=True)
     days.add(day) if on else days.discard(day)
     write_json(LEAVE, sorted(days))
 
@@ -157,7 +235,7 @@ class StatusScanner:
             rows = await self.portal.grid(page)
             entry = {'minutes': saved_minutes(rows), 'rows': len(rows),
                      'checkedAt': datetime.now(timezone.utc).isoformat()}
-            cache = read_json(CACHE, {})
+            cache = read_json(CACHE, {}, strict=True)
             cache[day.isoformat()] = entry
             write_json(CACHE, cache)
             return classify(day, entry['minutes'], read_audit().get(day.isoformat()),
@@ -181,8 +259,11 @@ class StatusScanner:
                     rows = await self.portal.grid(page)
                     entry = {'minutes': saved_minutes(rows), 'rows': len(rows), 'checkedAt': stamp}
                 except PortalError as exc:
-                    entry = {'error': str(exc), 'checkedAt': stamp}
-                cache = read_json(CACHE, {})
+                    entry = None
+                    error = str(exc)
+                cache = read_json(CACHE, {}, strict=True)
+                if entry is None:
+                    entry = failed_check(cache.get(day.isoformat()), error, stamp)
                 cache[day.isoformat()] = entry
                 write_json(CACHE, cache)
                 if 'error' in entry:

@@ -122,3 +122,127 @@ def test_day_the_app_saved_shows_filled_without_a_new_ace_check(tmp_path, monkey
     assert days['2026-09-22']['status'] == 'filled' and days['2026-09-22']['savedHours'] == '09:30'
     assert days['2026-09-23']['status'] == 'missing'
     assert days['2026-09-21']['status'] == 'missing'
+
+
+# Saved leave and filled days must survive a refresh, a restart and a file Windows briefly locks (antivirus) or that
+# was damaged: a failed read must never be saved back as an empty start.
+import json
+
+import pytest
+
+
+@pytest.fixture
+def stored(tmp_path, monkeypatch):
+    from backend import app_status
+    monkeypatch.setattr(app_status, 'RUNTIME', tmp_path)
+    monkeypatch.setattr(app_status, 'CACHE', tmp_path / 'status_cache.json')
+    monkeypatch.setattr(app_status, 'LEAVE', tmp_path / 'leave_days.json')
+    monkeypatch.setattr(app_status, 'RETRY_SECONDS', 0)
+    return app_status
+
+
+def test_leave_survives_a_reload(stored):
+    stored.set_leave('2026-11-02', True)
+    stored.set_leave('2026-11-03', True)
+    assert stored.leave_days() == {'2026-11-02', '2026-11-03'}
+    assert [d['status'] for d in stored.month_status('2026-11', date(2026, 11, 30))['days']
+            if d['date'] in ('2026-11-02', '2026-11-03')] == ['leave', 'leave']
+
+
+def test_unreadable_leave_file_is_never_overwritten_with_one_day(stored, monkeypatch):
+    stored.set_leave('2026-11-02', True)
+    stored.set_leave('2026-11-03', True)
+    real = type(stored.LEAVE).read_text
+
+    def locked(path, *a, **kw):
+        if path.name.startswith('leave_days'):
+            raise PermissionError('in use by another process')
+        return real(path, *a, **kw)
+    monkeypatch.setattr(type(stored.LEAVE), 'read_text', locked)
+    with pytest.raises(stored.StoredFileError):
+        stored.set_leave('2026-11-04', True)
+    monkeypatch.setattr(type(stored.LEAVE), 'read_text', real)
+    assert stored.leave_days() == {'2026-11-02', '2026-11-03'}
+
+
+def test_a_damaged_file_falls_back_to_the_last_good_copy(stored):
+    stored.set_leave('2026-11-02', True)
+    stored.set_leave('2026-11-03', True)  # the copy before this write holds 2026-11-02
+    stored.LEAVE.write_text('{"half', encoding='utf-8')
+    assert stored.leave_days() == {'2026-11-02'}
+    stored.set_leave('2026-11-04', True)
+    assert stored.leave_days() == {'2026-11-02', '2026-11-04'}
+
+
+def test_a_locked_file_is_replaced_after_a_retry(stored, monkeypatch):
+    stored.set_leave('2026-11-02', True)
+    real, calls = type(stored.LEAVE).replace, []
+
+    def busy_once(path, target):
+        calls.append(path)
+        if len(calls) == 1:
+            raise PermissionError('in use by another process')
+        return real(path, target)
+    monkeypatch.setattr(type(stored.LEAVE), 'replace', busy_once)
+    stored.set_leave('2026-11-03', True)
+    assert len(calls) == 2 and stored.leave_days() == {'2026-11-02', '2026-11-03'}
+
+
+def test_a_failed_ace_read_keeps_a_filled_day_filled(stored):
+    good = {'minutes': 570, 'rows': 5, 'checkedAt': '2026-11-03T12:00:00+00:00'}
+    entry = stored.failed_check(good, 'Session expired', '2026-11-04T09:00:00+00:00')
+    assert entry['minutes'] == 570 and entry['checkedAt'] == good['checkedAt'] and entry['error'] == 'Session expired'
+    stored.write_json(stored.CACHE, {'2026-11-03': entry})
+    day = next(d for d in stored.month_status('2026-11', date(2026, 11, 30))['days'] if d['date'] == '2026-11-03')
+    assert day['status'] == 'filled'
+    assert stored.dates_to_scan([date(2026, 11, 3)], {'2026-11-03': entry}, set(), False) == [date(2026, 11, 3)]
+    assert stored.failed_check(None, 'Session expired', 'T') == {'error': 'Session expired', 'checkedAt': 'T'}
+
+
+def test_scan_keeps_the_last_good_reading_when_ace_fails(stored, monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from backend.app_session import PortalError
+    stored.write_json(stored.CACHE, {'2026-11-03': {'minutes': 570, 'rows': 5, 'checkedAt': 'earlier'}})
+
+    class Lock:
+        def locked(self):
+            return False
+
+    class Session:
+        lock = Lock()
+
+        async def background(self, path):
+            return object()
+
+    class Portal:
+        async def check_date(self, page, day):
+            raise PortalError('Session expired')
+
+    @asynccontextmanager
+    async def no_work(*a, **kw):
+        yield
+
+    scanner = stored.StatusScanner(Session(), Portal())
+    monkeypatch.setattr(stored, 'work', no_work)
+    monkeypatch.setattr(stored, 'set_report_date', lambda page, day: asyncio.sleep(0))
+    asyncio.run(scanner.scan('2026-11', date(2026, 11, 3), True, lambda *a: None))
+    cache = json.loads(stored.CACHE.read_text(encoding='utf-8'))
+    assert cache['2026-11-03']['minutes'] == 570 and cache['2026-11-03']['error'] == 'Session expired'
+
+
+def test_writes_leave_no_temp_files_and_a_damaged_file_is_not_retried(stored, monkeypatch):
+    for day in ('2026-11-02', '2026-11-03', '2026-11-04'):
+        stored.set_leave(day, True)
+    assert sorted(p.name for p in stored.LEAVE.parent.iterdir()) == ['leave_days.json', 'leave_days.json.bak']
+    stored.LEAVE.write_text('{"half', encoding='utf-8')
+    monkeypatch.setattr(stored, 'RETRY_SECONDS', 60)  # a retry would hang the test: damage must not be retried
+    assert stored.leave_days() == {'2026-11-02', '2026-11-03'}
+
+
+def test_a_failed_replace_leaves_no_temp_file(stored, monkeypatch):
+    stored.set_leave('2026-11-02', True)
+    monkeypatch.setattr(type(stored.LEAVE), 'replace', lambda path, target: (_ for _ in ()).throw(PermissionError('x')))
+    with pytest.raises(PermissionError):
+        stored.set_leave('2026-11-03', True)
+    assert not [p for p in stored.LEAVE.parent.iterdir() if p.suffix == '.tmp']

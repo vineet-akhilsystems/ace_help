@@ -241,6 +241,10 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   pair creates the tickets, default `ACE_AGENT`) and `ACE_ASSIGN_SHEET_URL` (the Bug List sheet link). Read settings with `backend.config.setting()`, never `os.environ` directly
   (Windows defines `USERNAME` itself).
 - `runtime/` (gitignored) holds all state: login, caches, audit log, screenshots, agent drafts, `port.json`.
+  Dashboard state (`status_cache.json`, `leave_days.json`) goes through `app_status.read_json`/`write_json`: atomic
+  write with a unique temp file, a `.bak` of the last good version, retries while Windows holds the file, and
+  `strict=True` for every read-modify-write so a failed read raises `StoredFileError` (503) instead of saving an
+  empty start over the data. A failed ACE read keeps the last good reading (`failed_check`).
 - PowerShell helpers that run a program with the caller's words (`Invoke-Native`, `Invoke-Git` in
   `setup/run-step.ps1`) must not have a `param()` block: PowerShell binds the program's own switches to it by prefix
   (winget's `-e` became `-Exe`, and Setup stopped at "Git could not be installed" on 2026-12-08). `setup/test-run-step.ps1`

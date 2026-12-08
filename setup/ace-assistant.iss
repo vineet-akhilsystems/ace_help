@@ -38,6 +38,8 @@ ClickFinish=Click Finish to close Setup.
 [Files]
 Source: "run-step.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "..\assets\ace.ico"; DestDir: "{#State}"
+; Ace, the little mascot that dances on the installing page (drawn by setup\make-dance-frames.py).
+Source: "dance\frame*.bmp"; Flags: dontcopy
 
 [Run]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step git"; StatusMsg: "Step 1 of 6: Checking for Git, and installing it if needed..."; Flags: runhidden waituntilterminated
@@ -53,6 +55,82 @@ Filename: "{#AppDir}\.venv\Scripts\pythonw.exe"; Parameters: "-m backend.launche
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$d = Join-Path $env:USERPROFILE 'ace_portal_automation'; Get-CimInstance Win32_Process -Filter \""Name like 'python%'\"" | Where-Object {{ $_.CommandLine -like ('*' + $d + '*') -or $_.ExecutablePath -like ($d + '*') } | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Unregister-ScheduledTask -TaskName 'ACE Assistant update' -Confirm:$false -ErrorAction SilentlyContinue; foreach ($p in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {{ Remove-Item (Join-Path $p 'ACE Assistant.lnk') -ErrorAction SilentlyContinue }; Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'ACE Assistant' -ErrorAction SilentlyContinue;"""; Flags: runhidden waituntilterminated; RunOnceId: "StopAndClean"
 
 [Code]
+const
+  DanceFrames = 8;
+  DanceMs = 130;       { one frame; the whole dance loops about once a second }
+  LineEvery = 46;      { frames per message, about 6 seconds }
+  DanceSize = 160;
+
+var
+  DanceImages: array[0..7] of TBitmapImage;
+  DanceText: TNewStaticText;
+  DanceFrame, DanceTicks, DanceLine: Integer;
+  DanceTimer: LongWord;
+
+function SetTimer(hWnd: LongWord; nIDEvent, uElapse: LongWord; lpTimerFunc: LongWord): LongWord;
+  external 'SetTimer@user32.dll stdcall';
+function KillTimer(hWnd: LongWord; uIDEvent: LongWord): BOOL;
+  external 'KillTimer@user32.dll stdcall';
+
+{ What Ace says while the steps run, in turn. }
+function DanceLineText(Index: Integer): String;
+begin
+  case Index mod 8 of
+    0: Result := 'Ace is dancing while your computer does the heavy lifting.';
+    1: Result := 'The first install takes 5 to 15 minutes. Good time for a chai.';
+    2: Result := 'Fetching Python. It is a big snake, so give it a minute.';
+    3: Result := 'Node.js and Google Chrome are on their way too.';
+    4: Result := 'Tip: after your shift, Ace drafts your day. You review it and press Fill.';
+    5: Result := 'Tip: mark holidays and leave on the Dashboard, so Ace does not remind you about them.';
+    6: Result := 'Slow Wi-Fi? Ace keeps dancing until every piece is in.';
+  else
+    Result := 'Windows may ask for permission once or twice. That is normal.';
+  end;
+end;
+
+procedure DanceStep(Wnd: HWND; Msg: UINT; IDEvent: UINT_PTR; Time: DWORD);
+begin
+  DanceImages[DanceFrame].Visible := False;
+  DanceFrame := (DanceFrame + 1) mod DanceFrames;
+  DanceImages[DanceFrame].Visible := True;
+  DanceTicks := DanceTicks + 1;
+  if DanceTicks mod LineEvery = 0 then
+  begin
+    DanceLine := DanceLine + 1;
+    DanceText.Caption := DanceLineText(DanceLine);
+  end;
+end;
+
+{ The installing page: Ace under the progress bar, its message beside it. }
+procedure InitializeWizard();
+var
+  I, Top, Size: Integer;
+  Page: TNewNotebookPage;
+begin
+  Page := WizardForm.InstallingPage;
+  Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(12);
+  Size := Page.Height - Top - ScaleY(4);
+  if Size > ScaleY(DanceSize) then
+    Size := ScaleY(DanceSize);
+  for I := 0 to DanceFrames - 1 do
+  begin
+    ExtractTemporaryFile('frame' + IntToStr(I) + '.bmp');
+    DanceImages[I] := TBitmapImage.Create(WizardForm);
+    DanceImages[I].Parent := Page;
+    DanceImages[I].SetBounds(0, Top, Size, Size);
+    DanceImages[I].Stretch := True;
+    DanceImages[I].Bitmap.LoadFromFile(ExpandConstant('{tmp}\frame' + IntToStr(I) + '.bmp'));
+    DanceImages[I].Visible := I = 0;
+  end;
+  DanceText := TNewStaticText.Create(WizardForm);
+  DanceText.Parent := Page;
+  DanceText.AutoSize := False;
+  DanceText.WordWrap := True;
+  DanceText.SetBounds(Size + ScaleX(16), Top + Size div 3, WizardForm.ProgressGauge.Width - Size - ScaleX(16), ScaleY(60));
+  DanceText.Font.Size := 10;
+  DanceText.Caption := DanceLineText(0);
+end;
+
 function ErrorFile(): String;
 begin
   Result := ExpandConstant('{#State}\error.txt');
@@ -112,11 +190,14 @@ begin
   begin
     DeleteFile(ErrorFile());  { a message from an earlier, failed run }
     DeleteFile(ExpandConstant('{#State}\version.txt'));
+    DanceTimer := SetTimer(0, 0, DanceMs, CreateCallback(@DanceStep));  { Ace dances while the steps run }
     { The steps take minutes and report no percentage: keep the bar moving so it is clear Setup is working. }
     WizardForm.ProgressGauge.Style := npbstMarquee;
   end;
   if CurStep = ssPostInstall then
   begin
+    if DanceTimer <> 0 then
+      KillTimer(0, DanceTimer);
     WizardForm.ProgressGauge.Style := npbstNormal;
     if not SetupSucceeded() then
     begin

@@ -24,7 +24,8 @@ jobs:
         shell: pwsh
         run: |
           foreach ($f in 'tests/test_launcher.py', 'tests/test_daily_watch.py', 'tests/test_notify_autostart.py',
-                         'tests/test_review_api.py', 'tests/test_auto_fill_api.py') {
+                         'tests/test_review_api.py', 'tests/test_auto_fill_api.py', 'tests/test_status.py',
+                         'tests/test_api.py') {
             python -m pytest -q -p no:cacheprovider $f
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
@@ -57,3 +58,11 @@ jobs:
         with:
           name: ace-assistant-setup
           path: setup/ACE Assistant Setup.exe
+      - name: Setup wizard shows Ace dancing (screenshots of a real run)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File setup\test-setup-ui.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setup-screenshots
+          path: setup-screens/
