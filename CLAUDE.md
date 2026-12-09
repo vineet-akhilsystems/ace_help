@@ -252,6 +252,11 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   (winget's `-e` became `-Exe`, and Setup stopped at "Git could not be installed" on 2026-12-08). `setup/test-run-step.ps1`
   checks this on Windows PowerShell 5.1 in `.github/workflows/windows.yml`, which also builds Setup.exe (artifact
   `ace-assistant-setup`). Rebuild and commit `setup/ACE Assistant Setup.exe` whenever `run-step.ps1` or the `.iss` changes.
+- Setup's installing page (Ace, the step checklist) is Pascal Script in `setup/ace-assistant.iss`, drawn from the
+  pictures `setup/make-ace-frames.py` writes to `setup/ace/` (face cell order = the `Face*` constants). The CI's Inno
+  Setup (6.7.1) has no `Canvas.Draw` or `HDC` type and no built-in `GetTickCount`; `TickMs / 1000` is integer
+  division (0); clicks on the page never arrive while the steps run, so the mouse button is polled.
+  `setup/test-setup-ui.ps1` drives the real mouse in CI and measures Ace (pupils, lift, eye white).
 - In the Bash tool, heredoc Python with `\b`, `\n` etc. inside string literals gets mangled; use the Edit tool for
   code containing backslashes.
 - Design docs and plans live in `docs/superpowers/` (specs, plans).
