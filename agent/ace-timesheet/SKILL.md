@@ -53,7 +53,9 @@ delete files, and never try to open ACE.
    tense, plain English, short full sentences — "I fixed ..., then I checked ...". Say what the ask was, what I did,
    where it stands, and any blocker, using only what the evidence shows. Do not praise the work or explain how
    important it is, and use no boasting words (successfully, seamlessly, robust, proactively, took ownership).
-   Never overstate or invent results.
+   Never overstate or invent results. When a task fixed an issue and the evidence shows its cause, add in a few
+   words what caused it and what I changed so it does not happen again (ACE asks developers for the root cause and
+   the permanent fix); never guess a cause.
    Usually two or three short sentences (about 200–400 characters); minimum 40, maximum 480. Never write anything listed in
    `rules.forbidden` (file names, paths, repo names, commit hashes, "modified X file"). Never invent people,
    outcomes or blockers.

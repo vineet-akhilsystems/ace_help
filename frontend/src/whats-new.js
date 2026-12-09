@@ -3,6 +3,11 @@
 import {updateNote} from './settings';
 
 export const WHATS_NEW = [
+  {date: '2026-12-09', title: 'Tickets follow the new ACE guideline', items: [
+    'Drafted tickets now get a keyword that names the issue, such as "Prescription Print Issue", for the weekly report.',
+    'For an issue, Employee Remarks now give the root cause and the permanent fix when your notes say them.',
+    'Create tasks reminds you when a ticket about an issue has no root cause in Employee Remarks.',
+  ]},
   {date: '2026-12-09', title: 'A clearer Setup on new computers', items: [
     'Setup now shows its six steps as a checklist that ticks off as each one finishes.',
     'Ace, the app\'s green tile, keeps you company while it installs: his eyes follow your mouse and he answers a click.',

@@ -23,6 +23,9 @@ VOICE = ('Write each description gently and modestly, the way I would simply tel
          'where, but do not praise the work or explain how important it is: no boasting or sales words such as '
          'successfully, seamlessly, robust, significantly, proactively, took ownership, spearheaded, leveraged, '
          'streamlined or "to ensure a smooth experience". '
+         'When a task fixed an issue and the evidence shows its cause, say in a few words what caused it and what I '
+         'changed so it does not happen again (the ACE guideline asks developers for the root cause and the permanent '
+         'fix); never guess a cause. '
          'If little was done, say that honestly with the reason given. Usually two or three short sentences '
          '(about 200-400 characters); never pad. Never invent work, outcomes, numbers, people or blockers, and never '
          'overstate: "worked on" or "looked into" for anything not shown as finished.')

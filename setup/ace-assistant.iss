@@ -78,7 +78,7 @@ type
   end;
 
 var
-  Stage, Back, Body, Faces, Shadows, PendingIcon, DoneIcon, FailedIcon: TBitmapImage;
+  Stage, Body, Faces, Shadows, PendingIcon, DoneIcon, FailedIcon: TBitmapImage;
   SpinIcon: array[0..7] of TBitmapImage;
   StepIcon: array[1..6] of TBitmapImage;
   StepLabel: array[1..6] of TNewStaticText;
@@ -168,6 +168,7 @@ var
   T, B: DWORD;
   TX, TY, DX, DY, N, Reach, GX, GY, Breathe: Extended;
   Face, IX, IY, Y, Level, Key, Spin, Phase: Integer;
+  DC: LongWord;
   Inside: Boolean;
 begin
   T := GetTickCount;
@@ -256,12 +257,15 @@ begin
   if Key <> LastKey then
   begin
     LastKey := Key;
-    BitBlt(Back.Bitmap.Canvas.Handle, 0, 0, AceW, AceH, 0, 0, 0, WHITENESS);
-    BitBlt(Back.Bitmap.Canvas.Handle, 0, BodyH, AceW, AceH - BodyH, Shadows.Bitmap.Canvas.Handle, 0, Level * 24, SRCCOPY);
-    BitBlt(Back.Bitmap.Canvas.Handle, 0, Y, AceW, BodyH, Body.Bitmap.Canvas.Handle, 0, 0, SRCCOPY);
-    BitBlt(Back.Bitmap.Canvas.Handle, FaceX, FaceY + Y, FaceW, FaceH, Faces.Bitmap.Canvas.Handle,
+    DC := Stage.Bitmap.Canvas.Handle;
+    BitBlt(DC, 0, 0, AceW, AceH, 0, 0, 0, WHITENESS);
+    BitBlt(DC, 0, BodyH, AceW, AceH - BodyH, Shadows.Bitmap.Canvas.Handle, 0, Level * 24, SRCCOPY);
+    BitBlt(DC, 0, Y, AceW, BodyH, Body.Bitmap.Canvas.Handle, 0, 0, SRCCOPY);
+    BitBlt(DC, FaceX, FaceY + Y, FaceW, FaceH, Faces.Bitmap.Canvas.Handle,
            (Face mod FaceCols) * FaceW, (Face div FaceCols) * FaceH, SRCCOPY);
-    Stage.Bitmap.Canvas.Draw(0, 0, Back.Bitmap);   { through the canvas, so the image repaints }
+    { One pixel set through the canvas tells the image it changed (and drops its scaled copy); then repaint. }
+    Stage.Bitmap.Canvas.Pixels[0, 0] := $FFFFFF;
+    Stage.Invalidate;
   end;
 
   if (CurrentStep >= 1) and (CurrentStep <= StepCount) then
@@ -376,9 +380,6 @@ begin
     ExtractTemporaryFile('spin' + IntToStr(I) + '.bmp');
     SpinIcon[I] := Holder('spin' + IntToStr(I) + '.bmp');
   end;
-  Back := TBitmapImage.Create(WizardForm);
-  Back.Bitmap.Width := AceW;
-  Back.Bitmap.Height := AceH;
 
   Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(16);
   Size := ScaleY(AceH);
@@ -389,7 +390,7 @@ begin
   Stage := TBitmapImage.Create(WizardForm);
   Stage.Parent := Page;
   Stage.SetBounds(ScaleX(8), Top, Width, Size);
-  Stage.Stretch := True;
+  Stage.Stretch := (Width <> AceW) or (Size <> AceH);   { scaled only on a display set above 100% }
   Stage.Bitmap.Width := AceW;
   Stage.Bitmap.Height := AceH;
   Stage.Cursor := crHand;

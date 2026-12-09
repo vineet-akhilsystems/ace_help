@@ -170,7 +170,9 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   `Augastam (New Product)`, Module `Augastam ai`, FRD `Medium`, Status `Open` (or `Completed` when the user answers
   "Have you completed this?" yes), Client Remarks saying the client gave none because it is a new requirement from our
   side (`client_remark`), Employee Remarks a short first-person note from our side (agent-written, else
-  `employee_remark`), assignee `ACE_ASSIGNEE` (default `Vineet Kukreti`)
+  `employee_remark`) plus, for an issue, `Root cause: …` and `Permanent fix: …` when the notes say them (ACE ticket
+  guideline of 2026-12-09; `guidelineHints` in `plan.js` reminds, never blocks), Keyword the issue's Title Case name
+  for ACE's weekly report (e.g. `Prescription Print Issue`, ≤ 25 chars), assignee `ACE_ASSIGNEE` (default `Vineet Kukreti`)
   ticked in Assign To. Before proposing a ticket for own work, check the user's assigned tickets.
 - Timesheet day rules (`app_rules.py`, mirrored in `plan.js`; start time and lunch asked for by the user on 2026-12-01):
   working days Mon–Sat; workplace `Home` on Friday, `Office` otherwise; the first row starts at the user's start time

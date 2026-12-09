@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {api} from './api';
-import {autoMarkDone, backToTimesheet, taskIssues, snapOption, markDone, completionIssues, aceTask, groupIssues, TASK_REQUIRED, syncStatusNote, STATUS_NOTES, ownWorkDefaults} from './plan';
+import {autoMarkDone, backToTimesheet, taskIssues, snapOption, markDone, completionIssues, aceTask, groupIssues, TASK_REQUIRED, syncStatusNote, STATUS_NOTES, ownWorkDefaults, guidelineHints} from './plan';
 import {useRecorder} from './recorder';
 import {readStored, writeStored} from './agent';
 import {PageHeader, Stepper} from './layout';
@@ -260,7 +260,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
                       : <button className="ghost small" disabled={off} onClick={()=>setTasks(ts=>ts.filter((_, j)=>j!==i))}>Remove</button>}
                   </div>
                   {t.existingTicket && <p className="covered">Already covered by <b>{t.existingTicket}</b>, assigned to you. A new ticket is created only if it is ticked.</p>}
-                  {t.warnings?.map((w, k) => <p className="warning" key={k}>{w}</p>)}
+                  {[...(t.warnings || []), ...guidelineHints(t)].map((w, k) => <p className="warning" key={k}>{w}</p>)}
                   {t.askDone && <div className={'done-question '+(t.done == null ? 'bad' : '')}>
                     <span>Have you completed this?{t.workDate && <small> Work done on {new Date(t.workDate+'T12:00:00').toLocaleDateString('en-IN',{weekday:'short', day:'numeric', month:'short'})}.</small>}</span>
                     <div className="switch">
