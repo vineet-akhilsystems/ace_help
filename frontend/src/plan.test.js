@@ -271,6 +271,7 @@ describe('ACE ticket guideline hints',()=>{
     expect(guidelineHints(bug)).toEqual([expect.stringContaining('root cause (RCA)')]);
     expect(guidelineHints({...bug, employeeRemarks:'I changed the layout. Root cause: a fixed page height. Permanent fix: the page now grows.'})).toEqual([]);
     expect(guidelineHints({...bug, taskType:'New Requirement', description:'I fixed the vitals save error.'})).toHaveLength(1);
+    expect(guidelineHints({...bug, employeeRemarks:'I changed it because the doctor asked.'})).toHaveLength(1);
   });
   it('says nothing for new work, and flags a keyword that is a word list',()=>{
     const work={taskType:'New Requirement', keyword:'Triage Alert View', description:'I added the triage alert view.', employeeRemarks:'I added it.'};

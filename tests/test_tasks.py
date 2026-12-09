@@ -125,6 +125,12 @@ def test_issue_remarks_give_root_cause_and_permanent_fix(monkeypatch):
                                        'Root cause: The page height was fixed in the print template. '
                                        'Permanent fix: The page now grows with the content. '
                                        'Status: in progress from my side.')
+    # An echoed label, a closing "!" or a "none" placeholder never doubles up or reaches ACE.
+    assert app_tasks.employee_remark('I fixed it.', '', None, 'Open', 'Root cause: the cache was stale!', 'n/a') == (
+        'I fixed it. Root cause: The cache was stale! Status: in progress from my side.')
+    assert app_tasks.employee_remark('', '', None, 'Completed', None, 'the job now retries.') == (
+        'I worked on this; the details are in the description. Permanent fix: The job now retries. '
+        'Status: completed and delivered from my side.')
     # No cause given: nothing is made up.
     assert app_tasks.employee_remark('I fixed it.', '', None, 'Open', None, '') == (
         'I fixed it. Status: in progress from my side.')
@@ -244,6 +250,12 @@ def test_create_finds_ticket_number_when_ace_does_not_show_it(monkeypatch, tmp_p
     with TestClient(app) as client:
         res = client.post('/tasks/create', json=[draft().model_dump(mode='json')], headers=HEADERS).json()
     assert res['tasks'][0]['ticket'] == 'ASPL-170003' and res['tasks'][0]['status'] == 'saved'
+
+
+def test_keywords_name_the_issue():
+    assert app_tasks.keywords('I fixed the HL7 parser for PostgreSQL imports') == 'HL7 Parser PostgreSQL'
+    assert app_tasks.issue_keyword('vitals, save error') == 'Vitals Save Error'
+    assert app_tasks.issue_keyword('OPD Print Issue') == 'OPD Print Issue'
 
 
 def test_keywords_fit_ace_25_characters():

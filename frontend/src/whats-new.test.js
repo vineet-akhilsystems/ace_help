@@ -4,10 +4,10 @@ import {WHATS_NEW, entryKey, newEntries, pollPath, updateMessage} from './whats-
 const list = [{date: '2026-12-02', title: 'B', items: ['b']}, {date: '2026-11-20', title: 'A', items: ['a']}];
 
 describe('WHATS_NEW', () => {
-  it('is newest first, starts with the safe-status release and has no version numbers', () => {
+  it('is newest first, starts with the ticket-guideline release and has no version numbers', () => {
     expect(WHATS_NEW[0].date).toBe('2026-12-09');
-    expect(WHATS_NEW[0].title).toBe('A clearer Setup on new computers');
-    expect(WHATS_NEW[1].title).toBe('Leave and filled days are kept safe');
+    expect(WHATS_NEW[0].title).toBe('Tickets follow the new ACE guideline');
+    expect(WHATS_NEW[1].title).toBe('A clearer Setup on new computers');
     const dates = WHATS_NEW.map(e => e.date);
     expect([...dates].sort().reverse()).toEqual(dates);
     expect(JSON.stringify(WHATS_NEW)).not.toMatch(/\b1\.\d+\b/);

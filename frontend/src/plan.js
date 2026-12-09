@@ -102,8 +102,8 @@ export function syncStatusNote(task) {
 }
 // ACE ticket guideline (2026-12-09): a ticket about an issue needs its root cause (RCA) and the permanent fix in
 // Employee Remarks, and a keyword naming the issue for the weekly report. Reminders only; they never block a save.
-const ISSUE = /\b(bugs?|fix(e[sd])?|fixing|errors?|crash(e[sd])?|broken|fail(s|ed|ing|ure)?|not (working|saving|showing|loading|opening|printing))\b/i;
-const RCA = /\b(root cause|rca|caused by|because)\b/i;
+const ISSUE = /\b(bugs?|fix(e[sd])?|fixing|errors?|crash(e[sd])?|broken|not (working|saving|showing|loading|opening|printing))\b/i;
+const RCA = /\b(root cause|rca)\b/i;
 export function guidelineHints(task) {
   const hints = [];
   const issue = /^bug$/i.test(String(task.taskType || '').trim()) || ISSUE.test(task.description || '');

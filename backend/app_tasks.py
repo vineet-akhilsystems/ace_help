@@ -201,8 +201,8 @@ def employee_remark(contribution='', module='', work_date=None, status='Open', r
     its root cause and the permanent fix (ACE ticket guideline, 2026-12-09: developers give the RCA and the corrective
     action), then status."""
     contribution = remark_text(contribution)
-    rca = ' '.join(f'{label}: {sentence(text)}' for label, text in (('Root cause', root_cause),
-                                                                   ('Permanent fix', permanent_fix)) if remark_text(text))
+    rca = ' '.join(f'{label}: {sentence(text)}' for label, text in (('Root cause', rca_text(root_cause)),
+                                                                   ('Permanent fix', rca_text(permanent_fix))) if text)
     if not contribution:
         product = f' for {normalize(module)}' if module and normalize(module) else ''
         when = ''
@@ -213,10 +213,16 @@ def employee_remark(contribution='', module='', work_date=None, status='Open', r
     return ' '.join(part for part in (contribution, rca, status_note(status)) if part)
 
 
+def rca_text(text):
+    """An agent's root cause or fix without a label it echoed, and empty when it only says there is none."""
+    text = re.sub(r'^\s*(root cause|rca|permanent fix|corrective action|fix)\s*[:\-]\s*', '', remark_text(text), flags=re.I)
+    return '' if re.fullmatch(r'(none|null|n/?a|unknown|not (known|stated|given)|-)?\W*', text, flags=re.I) else text
+
+
 def sentence(text):
-    """A remark part as one sentence: cleaned, first letter capital, ending with a full stop."""
-    text = remark_text(text).rstrip(' .;,')
-    return text[:1].upper() + text[1:] + '.'
+    """A remark part as one sentence: first letter capital, ending with a full stop unless it has one."""
+    text = text.rstrip(' ;,')
+    return text[:1].upper() + text[1:] + ('' if text.endswith(('.', '!', '?')) else '.')
 
 
 def remark_text(text):
@@ -316,7 +322,7 @@ async def make_task_drafts(transcript, defaults, today, on_progress=None, agent=
             effort = 1
             warnings.append('Effort not stated; set to 1 day.')
         drafts.append({**values, 'targetDate': target, 'effortDays': effort,
-                       'keyword': short_keyword(s.keyword), 'description': soften(s.description.strip())[:4000],
+                       'keyword': issue_keyword(s.keyword), 'description': soften(s.description.strip())[:4000],
                        # Own work: the client gave no remarks; Employee Remarks is our side's note.
                        'clientRemarks': client_remark(values['taskType']),
                        'employeeRemarks': employee_remark(s.employeeRemarks, values['module'], worked,
@@ -351,8 +357,14 @@ def keywords(description, count=3):
     for word in re.findall(r"[A-Za-z][A-Za-z0-9+#.-]*", description):
         word = word.strip('.-')
         if len(word) > 2 and word.lower() not in STOPWORDS and word.lower() not in (w.lower() for w in words):
-            words.append(word if word.isupper() else word.capitalize())
+            words.append(word[:1].upper() + word[1:])  # HL7, iPhone and PostgreSQL keep their capitals
     return short_keyword(' '.join(words[:count])) or 'Timesheet Work'
+
+
+def issue_keyword(text):
+    """An agent's keyword as the guideline wants it: a name without commas, Title Case when written all lower case."""
+    text = ' '.join(re.sub(r'\s*,\s*', ' ', str(text or '')).split())
+    return short_keyword(text.title() if text.islower() else text)
 
 
 def ticket_drafts_for_timesheet(days, form, today):

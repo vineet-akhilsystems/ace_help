@@ -53,7 +53,7 @@ function Find-Tile([System.Drawing.Rectangle]$area) {
 }
 # Measures Ace: where his tile's top is, where his pupils are, how much eye white shows. Three pictures 150 ms apart,
 # keeping the one with the most eye white, so a random blink does not spoil the reading (one for a short reaction).
-function Measure([System.Drawing.Rectangle]$tile, [string]$name, [int]$samples = 3) {
+function Measure-Ace([System.Drawing.Rectangle]$tile, [string]$name, [int]$samples = 3) {
     $look = New-Object System.Drawing.Rectangle $tile.X, ($tile.Y - 30), $tile.Width, ($tile.Height + 40)
     $best = $null
     for ($sample = 0; $sample -lt $samples; $sample++) {
@@ -103,19 +103,19 @@ try {
     $centerX, $centerY = [int]($tile.X + $tile.Width / 2), [int]($tile.Y + $tile.Height / 2)
 
     [Win]::SetCursorPos(5, $centerY) | Out-Null;                 Start-Sleep -Milliseconds 900
-    $left = Measure $tile 'ace-1-mouse-left'
+    $left = Measure-Ace $tile 'ace-1-mouse-left'
     [Win]::SetCursorPos($screen.Width - 5, $centerY) | Out-Null; Start-Sleep -Milliseconds 900
-    $right = Measure $tile 'ace-2-mouse-right'
+    $right = Measure-Ace $tile 'ace-2-mouse-right'
     [Win]::SetCursorPos($centerX, $centerY) | Out-Null;          Start-Sleep -Milliseconds 900
-    $hover = Measure $tile 'ace-3-hover'
+    $hover = Measure-Ace $tile 'ace-3-hover'
     Shot $screen 'page-hover' | Out-Null
     [Win]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 350
-    $click = Measure $tile 'ace-4-click' 1   # one picture: the reaction lasts under a second
+    $click = Measure-Ace $tile 'ace-4-click' 1   # one picture: the reaction lasts under a second
     Shot $screen 'page-click' | Out-Null
     [Win]::SetCursorPos($screen.Width - 5, $screen.Height - 5) | Out-Null
     Start-Sleep -Seconds 11
-    $still = Measure $tile 'ace-5-still'
+    $still = Measure-Ace $tile 'ace-5-still'
     Shot $screen 'page-still' | Out-Null
 
     if (-not ($left.PupilX -ge 0 -and $right.PupilX -ge $left.PupilX + 3)) { $failed += 'his eyes did not follow the mouse from left to right' }
