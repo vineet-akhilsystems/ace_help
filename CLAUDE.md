@@ -170,7 +170,9 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   `Augastam (New Product)`, Module `Augastam ai`, FRD `Medium`, Status `Open` (or `Completed` when the user answers
   "Have you completed this?" yes), Client Remarks saying the client gave none because it is a new requirement from our
   side (`client_remark`), Employee Remarks a short first-person note from our side (agent-written, else
-  `employee_remark`), assignee `ACE_ASSIGNEE` (default `Vineet Kukreti`)
+  `employee_remark`) plus, for an issue, `Root cause: …` and `Permanent fix: …` when the notes say them (ACE ticket
+  guideline of 2026-12-09; `guidelineHints` in `plan.js` reminds, never blocks), Keyword the issue's Title Case name
+  for ACE's weekly report (e.g. `Prescription Print Issue`, ≤ 25 chars), assignee `ACE_ASSIGNEE` (default `Vineet Kukreti`)
   ticked in Assign To. Before proposing a ticket for own work, check the user's assigned tickets.
 - Timesheet day rules (`app_rules.py`, mirrored in `plan.js`; start time and lunch asked for by the user on 2026-12-01):
   working days Mon–Sat; workplace `Home` on Friday, `Office` otherwise; the first row starts at the user's start time
@@ -241,11 +243,20 @@ and then a `PageHeader` (title, one-line purpose, main actions). Styles follow `
   pair creates the tickets, default `ACE_AGENT`) and `ACE_ASSIGN_SHEET_URL` (the Bug List sheet link). Read settings with `backend.config.setting()`, never `os.environ` directly
   (Windows defines `USERNAME` itself).
 - `runtime/` (gitignored) holds all state: login, caches, audit log, screenshots, agent drafts, `port.json`.
+  Dashboard state (`status_cache.json`, `leave_days.json`) goes through `app_status.read_json`/`write_json`: atomic
+  write with a unique temp file, a `.bak` of the last good version, retries while Windows holds the file, and
+  `strict=True` for every read-modify-write so a failed read raises `StoredFileError` (503) instead of saving an
+  empty start over the data. A failed ACE read keeps the last good reading (`failed_check`).
 - PowerShell helpers that run a program with the caller's words (`Invoke-Native`, `Invoke-Git` in
   `setup/run-step.ps1`) must not have a `param()` block: PowerShell binds the program's own switches to it by prefix
   (winget's `-e` became `-Exe`, and Setup stopped at "Git could not be installed" on 2026-12-08). `setup/test-run-step.ps1`
   checks this on Windows PowerShell 5.1 in `.github/workflows/windows.yml`, which also builds Setup.exe (artifact
   `ace-assistant-setup`). Rebuild and commit `setup/ACE Assistant Setup.exe` whenever `run-step.ps1` or the `.iss` changes.
+- Setup's installing page (Ace, the step checklist) is Pascal Script in `setup/ace-assistant.iss`, drawn from the
+  pictures `setup/make-ace-frames.py` writes to `setup/ace/` (face cell order = the `Face*` constants). The CI's Inno
+  Setup (6.7.1) has no `Canvas.Draw` or `HDC` type and no built-in `GetTickCount`; `TickMs / 1000` is integer
+  division (0); clicks on the page never arrive while the steps run, so the mouse button is polled.
+  `setup/test-setup-ui.ps1` drives the real mouse in CI and measures Ace (pupils, lift, eye white).
 - In the Bash tool, heredoc Python with `\b`, `\n` etc. inside string literals gets mangled; use the Edit tool for
   code containing backslashes.
 - Design docs and plans live in `docs/superpowers/` (specs, plans).

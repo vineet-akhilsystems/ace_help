@@ -109,6 +109,8 @@ class Suggestion(StrictModel):
     keyword: str
     description: str
     employeeRemarks: str | None = None
+    rootCause: str | None = None
+    permanentFix: str | None = None
     existingTicket: str | None = None
     workDate: str | None = None
 
@@ -194,9 +196,13 @@ def status_note(status):
     return STATUS_DONE if key(status) == 'completed' else STATUS_OPEN
 
 
-def employee_remark(contribution='', module='', work_date=None, status='Open'):
-    """Employee Remarks: what I did, in plain words (agent-written, else a simple default line), then status."""
+def employee_remark(contribution='', module='', work_date=None, status='Open', root_cause='', permanent_fix=''):
+    """Employee Remarks: what I did, in plain words (agent-written, else a simple default line), then, for an issue,
+    its root cause and the permanent fix (ACE ticket guideline, 2026-12-09: developers give the RCA and the corrective
+    action), then status."""
     contribution = remark_text(contribution)
+    rca = ' '.join(f'{label}: {sentence(text)}' for label, text in (('Root cause', rca_text(root_cause)),
+                                                                   ('Permanent fix', rca_text(permanent_fix))) if text)
     if not contribution:
         product = f' for {normalize(module)}' if module and normalize(module) else ''
         when = ''
@@ -204,7 +210,19 @@ def employee_remark(contribution='', module='', work_date=None, status='Open'):
             day = datetime.strptime(work_date, '%Y-%m-%d')
             when = f' on {day:%a}, {day.day} {day:%b %Y}'
         contribution = f'I worked on this{product}{when}; the details are in the description.'
-    return f'{contribution} {status_note(status)}'
+    return ' '.join(part for part in (contribution, rca, status_note(status)) if part)
+
+
+def rca_text(text):
+    """An agent's root cause or fix without a label it echoed, and empty when it only says there is none."""
+    text = re.sub(r'^\s*(root cause|rca|permanent fix|corrective action|fix)\s*[:\-]\s*', '', remark_text(text), flags=re.I)
+    return '' if re.fullmatch(r'(none|null|n/?a|unknown|not (known|stated|given)|-)?\W*', text, flags=re.I) else text
+
+
+def sentence(text):
+    """A remark part as one sentence: first letter capital, ending with a full stop unless it has one."""
+    text = text.rstrip(' ;,')
+    return text[:1].upper() + text[1:] + ('' if text.endswith(('.', '!', '?')) else '.')
 
 
 def remark_text(text):
@@ -239,7 +257,10 @@ async def make_task_drafts(transcript, defaults, today, on_progress=None, agent=
         'workDate: YYYY-MM-DD of the day the work was done when the notes show it (activity lines start with their '
         'date), else null. '
         'effortDays: number only when stated (hours ÷ 8), else null. '
-        'keyword: 2–4 word search keyword, at most 25 characters including spaces. description: the most important field — a clear, complete, professional '
+        'keyword: the name of the issue or work for ACE\'s weekly report of recurring issues: 2–4 words in Title Case '
+        'naming the product area and the kind of issue or work, e.g. "Prescription Print Issue", "Vitals Save '
+        'Error", "Triage Alert View"; no commas; at most 25 characters including spaces; name the same kind of issue '
+        'the same way each time. description: the most important field — a clear, complete, professional '
         'English description of the work or problem: what it is, where in the product, and what was or must be done, '
         'using only facts from the notes, in plain modest words: no praise, no claims about how important it is, no '
         'sales words (successfully, seamless, robust, significantly), no invented results or numbers. '
@@ -247,7 +268,11 @@ async def make_task_drafts(transcript, defaults, today, on_progress=None, agent=
         '"I added the alert view and checked it with test data", plus anything still pending. '
         'Use only what the notes support: no invented numbers, results or praise, do not repeat the description '
         'word for word, do not state whether it is completed (a status line is added separately), and no file '
-        'names, paths or commit hashes; null when the notes give nothing to say.\n'
+        'names, paths or commit hashes; null when the notes give nothing to say. '
+        'rootCause and permanentFix: only when the task is about an issue (a bug, error or something not working): '
+        'rootCause is one short sentence on what caused it, permanentFix one short sentence on the permanent fix or '
+        'corrective action that stops it happening again. Only what the notes say; null when they do not say it '
+        '(never guess a cause) and null for new features.\n'
         + lists + '\n\nNOTES:\n' + transcript.strip())
     mine = {t.ticket: t for t in existing}
     if mine:
@@ -297,11 +322,11 @@ async def make_task_drafts(transcript, defaults, today, on_progress=None, agent=
             effort = 1
             warnings.append('Effort not stated; set to 1 day.')
         drafts.append({**values, 'targetDate': target, 'effortDays': effort,
-                       'keyword': short_keyword(s.keyword), 'description': soften(s.description.strip())[:4000],
+                       'keyword': issue_keyword(s.keyword), 'description': soften(s.description.strip())[:4000],
                        # Own work: the client gave no remarks; Employee Remarks is our side's note.
                        'clientRemarks': client_remark(values['taskType']),
                        'employeeRemarks': employee_remark(s.employeeRemarks, values['module'], worked,
-                                                          values['status']),
+                                                          values['status'], s.rootCause, s.permanentFix),
                        'source': s.source, 'warnings': warnings,
                        'existingTicket': s.existingTicket if s.existingTicket in mine else None,
                        'workDate': worked})
@@ -326,12 +351,20 @@ TICKET_PREFIX = re.compile(r'^\[ASPL-\d{5,8}\]\s*')
 
 
 def keywords(description, count=3):
+    """A Title Case name for the work from its first meaningful words, e.g. "Vitals Template Rendering" (ACE's
+    weekly report groups tickets by keyword)."""
     words = []
     for word in re.findall(r"[A-Za-z][A-Za-z0-9+#.-]*", description):
-        word = word.strip('.-').lower()
-        if len(word) > 2 and word not in STOPWORDS and word not in words:
-            words.append(word)
-    return short_keyword(', '.join(words[:count])) or 'timesheet work'
+        word = word.strip('.-')
+        if len(word) > 2 and word.lower() not in STOPWORDS and word.lower() not in (w.lower() for w in words):
+            words.append(word[:1].upper() + word[1:])  # HL7, iPhone and PostgreSQL keep their capitals
+    return short_keyword(' '.join(words[:count])) or 'Timesheet Work'
+
+
+def issue_keyword(text):
+    """An agent's keyword as the guideline wants it: a name without commas, Title Case when written all lower case."""
+    text = ' '.join(re.sub(r'\s*,\s*', ' ', str(text or '')).split())
+    return short_keyword(text.title() if text.islower() else text)
 
 
 def ticket_drafts_for_timesheet(days, form, today):

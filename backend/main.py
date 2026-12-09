@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend.app_session import Session, PortalError, busy_message, request_stop
 from backend.app_timesheet import Timesheets
-from backend.app_status import StatusScanner, month_status, set_leave
+from backend.app_status import StatusScanner, StoredFileError, month_status, set_leave
 from backend.app_tasks import (TaskCreator, TaskDraft, TaskPlanRequest, TicketLinkRequest, TimesheetTicketRequest,
                                check_drafts, load_form, make_task_drafts, match_new_tickets, option_texts,
                                ticket_drafts_for_timesheet)
@@ -424,7 +424,10 @@ async def fill_auto(request: AutoFillRequest):
         return {'status': 'in_use', 'message': f'{day:%d %b} is open in ACE Assistant with your changes.'}
     if session.lock.locked():
         raise HTTPException(409, busy_message(session))
-    checked = await scanner.scan_day(day)
+    try:
+        checked = await scanner.scan_day(day)
+    except StoredFileError as exc:
+        raise HTTPException(503, str(exc))
     if checked.get('status') not in ('missing', 'failed'):
         if await asyncio.to_thread(_auto_saved_before, day):  # saved earlier by the auto-fill, perhaps unseen by the launcher: say so once
             return {'status': 'saved', 'message': f'{day:%d %b} was filled and saved from the draft.'}
@@ -639,14 +642,20 @@ async def status_check_day(request: DayCheck):
     day = request.day
     if not is_working_day(day) or day > today_ist():
         raise HTTPException(422, 'Only past or current working days can be checked.')
-    return await scanner.scan_day(day)
+    try:
+        return await scanner.scan_day(day)
+    except StoredFileError as exc:
+        raise HTTPException(503, str(exc))
 
 
 @app.post('/status/leave')
 async def status_leave(mark: LeaveMark):
     if not is_working_day(mark.day) or mark.day > today_ist():
         raise HTTPException(422, 'Only past or current working days can be marked as leave.')
-    set_leave(mark.day.isoformat(), mark.leave)
+    try:
+        set_leave(mark.day.isoformat(), mark.leave)
+    except StoredFileError as exc:
+        raise HTTPException(503, str(exc))
     return month_status(mark.day.strftime('%Y-%m'), today_ist())
 
 

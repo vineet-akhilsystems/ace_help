@@ -235,6 +235,13 @@ def test_status_endpoints(monkeypatch, tmp_path):
         marked = client.post('/status/leave', json={'day': '2026-09-01', 'leave': True}, headers=HEADERS).json()
         assert marked['days'][0]['status'] == 'leave' and marked['counts']['leave'] == 1
         assert client.post('/status/leave', json={'day': '2026-09-06', 'leave': True}, headers=HEADERS).status_code == 422
+        # A leave file that cannot be read: a clear message, and the saved leave days stay as they were.
+        monkeypatch.setattr(status, 'RETRY_SECONDS', 0)
+        monkeypatch.setattr(status, '_load', lambda path: (_ for _ in ()).throw(PermissionError('in use')))
+        failed = client.post('/status/leave', json={'day': '2026-09-02', 'leave': True}, headers=HEADERS)
+        assert failed.status_code == 503 and 'nothing was changed' in failed.json()['detail']
+        monkeypatch.undo()
+        assert (tmp_path / 'leave.json').read_text(encoding='utf-8').count('2026-09') == 1
 
 
 def test_fill_refuses_a_client_or_module_ace_does_not_have(monkeypatch):

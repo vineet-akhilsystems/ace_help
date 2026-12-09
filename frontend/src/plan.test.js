@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {aceFieldIssues} from './plan';
-import {total,validation,tagTask,taskIssues,adjustLongDay,snapOption,ticketlessRows,applyTicketLinks,ideaNotes,markDone,completionIssues,aceTask,groupIssues,syncStatusNote,STATUS_NOTES,stillInProgress,autoMarkDone,backToTimesheet} from './plan';
+import {total,validation,tagTask,taskIssues,adjustLongDay,snapOption,ticketlessRows,applyTicketLinks,ideaNotes,markDone,completionIssues,aceTask,groupIssues,syncStatusNote,STATUS_NOTES,stillInProgress,autoMarkDone,backToTimesheet,guidelineHints} from './plan';
 describe('shift window',()=>{
   const day=(start,end)=>[{date:'2026-09-23',tasks:[{description:'Work',start,end}]}];
   it('accepts 08:45 and rejects 09:45 for the 9 am shift',()=>{
@@ -263,5 +263,19 @@ describe('each row has its own client and module', () => {
   it('are sent with rows that need a ticket', () => {
     const plan = {date:'2026-12-03', tasks:[{description:'Lab work', start:'09:45', end:'11:45', client:'Care Aurangabad', module:'Laboratory'}]};
     expect(ticketlessRows([plan])[0].tasks[0]).toEqual({index:0, description:'Lab work', minutes:120, client:'Care Aurangabad', module:'Laboratory'});
+  });
+});
+describe('ACE ticket guideline hints',()=>{
+  it('asks for the root cause and permanent fix on an issue ticket until the remarks give them',()=>{
+    const bug={taskType:'Bug', keyword:'Prescription Print Issue', description:'Prescription printout cut the last line.', employeeRemarks:'I changed the print layout.'};
+    expect(guidelineHints(bug)).toEqual([expect.stringContaining('root cause (RCA)')]);
+    expect(guidelineHints({...bug, employeeRemarks:'I changed the layout. Root cause: a fixed page height. Permanent fix: the page now grows.'})).toEqual([]);
+    expect(guidelineHints({...bug, taskType:'New Requirement', description:'I fixed the vitals save error.'})).toHaveLength(1);
+    expect(guidelineHints({...bug, employeeRemarks:'I changed it because the doctor asked.'})).toHaveLength(1);
+  });
+  it('says nothing for new work, and flags a keyword that is a word list',()=>{
+    const work={taskType:'New Requirement', keyword:'Triage Alert View', description:'I added the triage alert view.', employeeRemarks:'I added it.'};
+    expect(guidelineHints(work)).toEqual([]);
+    expect(guidelineHints({...work, keyword:'triage, alert, view'})).toEqual([expect.stringContaining('name of the issue')]);
   });
 });

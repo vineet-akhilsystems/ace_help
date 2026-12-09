@@ -100,6 +100,19 @@ export function syncStatusNote(task) {
   const [want, other] = done ? [STATUS_NOTES.done, STATUS_NOTES.open] : [STATUS_NOTES.open, STATUS_NOTES.done];
   return remark.includes(other) ? {...task, employeeRemarks: remark.replace(other, want)} : task;
 }
+// ACE ticket guideline (2026-12-09): a ticket about an issue needs its root cause (RCA) and the permanent fix in
+// Employee Remarks, and a keyword naming the issue for the weekly report. Reminders only; they never block a save.
+const ISSUE = /\b(bugs?|fix(e[sd])?|fixing|errors?|crash(e[sd])?|broken|not (working|saving|showing|loading|opening|printing))\b/i;
+const RCA = /\b(root cause|rca)\b/i;
+export function guidelineHints(task) {
+  const hints = [];
+  const issue = /^bug$/i.test(String(task.taskType || '').trim()) || ISSUE.test(task.description || '');
+  if (issue && !RCA.test(task.employeeRemarks || ''))
+    hints.push('ACE guideline: add the root cause (RCA) and the permanent fix to Employee Remarks, e.g. "Root cause: … Permanent fix: …".');
+  if ((task.keyword || '').includes(','))
+    hints.push('ACE guideline: make the keyword the name of the issue, e.g. "Prescription Print Issue", not a list of words.');
+  return hints;
+}
 export function markDone(task, done, statuses) {
   return syncStatusNote({...task, done, status: snapOption(done ? 'Completed' : 'Open', statuses)});
 }

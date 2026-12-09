@@ -104,6 +104,38 @@ def test_agent_employee_remarks_are_kept_without_file_names(monkeypatch):
     assert task['clientRemarks'] == 'No remarks from the client; this work was raised from our side.'
 
 
+def test_issue_remarks_give_root_cause_and_permanent_fix(monkeypatch):
+    import asyncio
+    from datetime import date
+    from backend.services import providers
+    monkeypatch.setattr(app_tasks, 'load_form', lambda: FORM)
+    notes = 'prescription printout cut the last line because the page height was fixed; now the page grows'
+    async def fake(agent, prompt, schema):
+        props = schema['$defs']['Suggestion']['properties']
+        assert 'rootCause' in props and 'permanentFix' in props and 'Prescription Print Issue' in prompt
+        return {'tasks': [{'source': notes, 'keyword': 'Prescription Print Issue',
+                           'description': 'The prescription printout cut off the last line.',
+                           'employeeRemarks': 'I changed the print layout and checked it with a long prescription.',
+                           'rootCause': 'the page height was fixed in the print template',
+                           'permanentFix': 'the page now grows with the content.'}]}
+    monkeypatch.setattr(providers, 'agent_json', fake)
+    [task] = asyncio.run(app_tasks.make_task_drafts(notes, app_tasks.TaskDefaults(taskType='Bug'), date(2026, 10, 2)))
+    assert task['keyword'] == 'Prescription Print Issue'
+    assert task['employeeRemarks'] == ('I changed the print layout and checked it with a long prescription. '
+                                       'Root cause: The page height was fixed in the print template. '
+                                       'Permanent fix: The page now grows with the content. '
+                                       'Status: in progress from my side.')
+    # An echoed label, a closing "!" or a "none" placeholder never doubles up or reaches ACE.
+    assert app_tasks.employee_remark('I fixed it.', '', None, 'Open', 'Root cause: the cache was stale!', 'n/a') == (
+        'I fixed it. Root cause: The cache was stale! Status: in progress from my side.')
+    assert app_tasks.employee_remark('', '', None, 'Completed', None, 'the job now retries.') == (
+        'I worked on this; the details are in the description. Permanent fix: The job now retries. '
+        'Status: completed and delivered from my side.')
+    # No cause given: nothing is made up.
+    assert app_tasks.employee_remark('I fixed it.', '', None, 'Open', None, '') == (
+        'I fixed it. Status: in progress from my side.')
+
+
 def test_completed_status_ends_the_employee_remark():
     remark = app_tasks.employee_remark('I built the triage alert view for doctors.', 'Augastam ai', None, 'Completed')
     assert remark == 'I built the triage alert view for doctors. Status: completed and delivered from my side.'
@@ -123,7 +155,7 @@ def test_timesheet_rows_become_linked_ticket_drafts():
     assert (task['taskType'], task['priority'], task['client'], task['module'], task['frdNature'], task['status']) == (
         'New Requirement', 'Medium', 'Augastam (New Product) ', 'Augastam ai', 'Medium', 'Open')
     assert task['link'] == {'date': '2026-10-27', 'index': 2}
-    assert task['description'].startswith('I fixed the vitals') and task['keyword'] == 'vitals, template'
+    assert task['description'].startswith('I fixed the vitals') and task['keyword'] == 'Vitals Template Rendering'
     assert task['effortDays'] == 0.25
     assert task['clientRemarks'] == 'No remarks from the client; this is a new requirement raised from our side.'
     assert task['employeeRemarks'] == ('I worked on this for Augastam ai on Tue, 27 Oct 2026; the details '
@@ -218,6 +250,12 @@ def test_create_finds_ticket_number_when_ace_does_not_show_it(monkeypatch, tmp_p
     with TestClient(app) as client:
         res = client.post('/tasks/create', json=[draft().model_dump(mode='json')], headers=HEADERS).json()
     assert res['tasks'][0]['ticket'] == 'ASPL-170003' and res['tasks'][0]['status'] == 'saved'
+
+
+def test_keywords_name_the_issue():
+    assert app_tasks.keywords('I fixed the HL7 parser for PostgreSQL imports') == 'HL7 Parser PostgreSQL'
+    assert app_tasks.issue_keyword('vitals, save error') == 'Vitals Save Error'
+    assert app_tasks.issue_keyword('OPD Print Issue') == 'OPD Print Issue'
 
 
 def test_keywords_fit_ace_25_characters():
