@@ -61,6 +61,7 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Com
   (the tile, one face cell, one shadow) with BitBlt, so no picture needs transparency. }
 const
   TickMs = 33;                     { about 30 pictures a second }
+  Dt = 0.033;                      { the same in seconds, for the spring (TickMs / 1000 would be 0 here) }
   AceW = 160; AceH = 170; BodyH = 146;
   FaceX = 40; FaceY = 46; FaceW = 80; FaceH = 40; FaceCols = 10;
   Grid = 9;                        { pupil positions per axis }
@@ -88,7 +89,7 @@ var
   MoodUntil, BlinkAt, BlinkStart, LookUntil, GlanceAt, LastMoveAt, BubbleUntil, LiftBackAt: DWORD;
   LookX, LookY: Integer;
   LastCursor: TAcePoint;
-  Hover, Failed: Boolean;
+  Hover, Failed, WasDown: Boolean;
   LiftV, LiftVel, LiftTarget, PupilX, PupilY: Extended;
 
 function SetTimer(hWnd: LongWord; nIDEvent, uElapse: LongWord; lpTimerFunc: LongWord): LongWord;
@@ -97,6 +98,8 @@ function KillTimer(hWnd: LongWord; uIDEvent: LongWord): BOOL;
   external 'KillTimer@user32.dll stdcall';
 function GetTickCount(): DWORD;
   external 'GetTickCount@kernel32.dll stdcall';
+function GetAsyncKeyState(Key: Integer): SmallInt;
+  external 'GetAsyncKeyState@user32.dll stdcall';
 function GetCursorPos(var Point: TAcePoint): BOOL;
   external 'GetCursorPos@user32.dll stdcall';
 function ScreenToClient(Wnd: HWND; var Point: TAcePoint): BOOL;
@@ -162,6 +165,24 @@ begin
   end;
 end;
 
+{ A click on Ace, found by polling the mouse button in AceTick: an OnClick on the image never fired while the steps ran. }
+procedure AceClick();
+var
+  T: DWORD;
+begin
+  T := GetTickCount;
+  LiftTarget := -12;
+  LiftBackAt := T + 180;
+  case Clicks mod 3 of
+    0: begin Mood := FaceHappy; Say('Thanks for waiting.'); end;
+    1: begin Mood := FaceSurprised; LiftTarget := -16; Say('Oh!'); end;
+  else
+    begin Mood := FaceWink; Say('Almost there.'); end;
+  end;
+  MoodUntil := T + 900;
+  Clicks := Clicks + 1;
+end;
+
 procedure AceTick(Wnd: HWND; Msg: UINT; IDEvent: UINT_PTR; Time: DWORD);
 var
   Cursor: TAcePoint;
@@ -169,7 +190,7 @@ var
   TX, TY, DX, DY, N, Reach, GX, GY, Breathe: Extended;
   Face, IX, IY, Y, Level, Key, Spin, Phase: Integer;
   DC: LongWord;
-  Inside: Boolean;
+  Inside, Down: Boolean;
 begin
   T := GetTickCount;
   Ticks := Ticks + 1;
@@ -183,6 +204,9 @@ begin
   ScreenToClient(WizardForm.InstallingPage.Handle, Cursor);
   Inside := (Cursor.X >= Stage.Left) and (Cursor.X < Stage.Left + Stage.Width) and
             (Cursor.Y >= Stage.Top) and (Cursor.Y < Stage.Top + Stage.Height);
+  Down := GetAsyncKeyState(1) < 0;   { left mouse button }
+  if Down and not WasDown and Inside then AceClick();
+  WasDown := Down;
   if Inside and not Hover then
   begin
     Hover := True;
@@ -201,8 +225,8 @@ begin
   end;
 
   { A spring, so lifts and bounces overshoot a little and settle. }
-  LiftVel := LiftVel + (-260 * (LiftV - LiftTarget) - 18 * LiftVel) * (TickMs / 1000);
-  LiftV := LiftV + LiftVel * (TickMs / 1000);
+  LiftVel := LiftVel + (-260 * (LiftV - LiftTarget) - 18 * LiftVel) * Dt;
+  LiftV := LiftV + LiftVel * Dt;
   Phase := Ticks mod 90;                       { a slow breath, 3 seconds }
   Breathe := Abs(Phase / 45.0 - 1) - 1;
   Y := Clamp(Round(LiftV + Breathe), -18, 3);
@@ -283,23 +307,6 @@ begin
     TipAt := TipAt + 1;
     Tip.Caption := TipText(TipAt);
   end;
-end;
-
-procedure AceClick(Sender: TObject);
-var
-  T: DWORD;
-begin
-  T := GetTickCount;
-  LiftTarget := -12;
-  LiftBackAt := T + 180;
-  case Clicks mod 3 of
-    0: begin Mood := FaceHappy; Say('Thanks for waiting.'); end;
-    1: begin Mood := FaceSurprised; LiftTarget := -16; Say('Oh!'); end;
-  else
-    begin Mood := FaceWink; Say('Almost there.'); end;
-  end;
-  MoodUntil := T + 900;
-  Clicks := Clicks + 1;
 end;
 
 { Marks steps before N done, N running, the rest waiting (N = StepCount + 1: all done). Called before each step.
@@ -393,8 +400,6 @@ begin
   Stage.Stretch := (Width <> AceW) or (Size <> AceH);   { scaled only on a display set above 100% }
   Stage.Bitmap.Width := AceW;
   Stage.Bitmap.Height := AceH;
-  Stage.Cursor := crHand;
-  Stage.OnClick := @AceClick;
 
   Bubble := TNewStaticText.Create(WizardForm);
   Bubble.Parent := Page;

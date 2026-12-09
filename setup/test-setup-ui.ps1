@@ -109,8 +109,9 @@ try {
     [Win]::SetCursorPos($centerX, $centerY) | Out-Null;          Start-Sleep -Milliseconds 900
     $hover = Measure-Ace $tile 'ace-3-hover'
     Shot $screen 'page-hover' | Out-Null
-    [Win]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 350
+    [Win]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120   # press like a person
+    [Win]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 250
     $click = Measure-Ace $tile 'ace-4-click' 1   # one picture: the reaction lasts under a second
     Shot $screen 'page-click' | Out-Null
     [Win]::SetCursorPos($screen.Width - 5, $screen.Height - 5) | Out-Null
