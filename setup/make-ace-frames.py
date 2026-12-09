@@ -5,7 +5,7 @@ and BitBlt in setup/ace-assistant.iss), so no picture needs transparency:
   body.bmp     the tile with its eyes looking straight ahead, 160x146
   faces.bmp    80x40 cells cut from the same drawing (the face area at FACE), 10 a row, in the order of face_list()
   shadows.bmp  8 shadows under the tile, 160x24 each in one column, smaller as Ace rises
-  pending.bmp, done.bmp, spin0.bmp ... spin7.bmp   20x20 checklist icons
+  pending.bmp, done.bmp, failed.bmp, spin0.bmp ... spin7.bmp   20x20 checklist icons
 Everything is drawn on the wizard page's white, 4 times larger, then scaled down for smooth edges.
 Run with any Python that has Pillow, then rebuild Setup.exe:
     python setup/make-ace-frames.py [--preview sheet.png]
@@ -28,7 +28,7 @@ FONTS = ('C:/Windows/Fonts/segoeuib.ttf', '/System/Library/Fonts/Supplemental/Ar
 
 
 def face_list():
-    """(scale, lid, pupil x, pupil y, kind) per face cell. Setup's AceFace() must use the same order."""
+    """(scale, lid, pupil x, pupil y, kind) per face cell. The Face* constants in ace-assistant.iss use the same order."""
     faces = []
     for scale in (1.0, 1.1):                                     # 0-80 normal, 81-161 hovered
         for iy in range(GRID):
@@ -117,6 +117,12 @@ def icons():
     d.ellipse((2, 2, s - 2, s - 2), fill=GREEN)
     d.line(((s * .29, s * .52), (s * .44, s * .66), (s * .72, s * .36)), fill=WHITE, width=9, joint='curve')
     out['done'] = done
+    failed = Image.new('RGB', (s, s), WHITE)
+    d = ImageDraw.Draw(failed)
+    d.ellipse((2, 2, s - 2, s - 2), fill=(192, 43, 43))
+    d.line(((s / 2, s * .25), (s / 2, s * .58)), fill=WHITE, width=9)
+    d.ellipse((s / 2 - 5, s * .70 - 5, s / 2 + 5, s * .70 + 5), fill=WHITE)
+    out['failed'] = failed
     for k in range(8):
         spin = Image.new('RGB', (s, s), WHITE)
         d = ImageDraw.Draw(spin)

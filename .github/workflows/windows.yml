@@ -15,6 +15,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # the Setup check below reads an older, known-broken run-step.ps1 from history
+      - name: Build ACE Assistant Setup.exe (first, so a compile error shows within a minute)
+        shell: powershell
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+                    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { choco install innosetup -y --no-progress | Out-Host; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc setup\ace-assistant.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ace-assistant-setup
+          path: setup/ACE Assistant Setup.exe
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -46,18 +58,6 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File setup\run-step.ps1 -Step git -State $state
           Get-Content (Join-Path $state 'install.log')
           if (Test-Path (Join-Path $state 'error.txt')) { Get-Content (Join-Path $state 'error.txt'); exit 1 }
-      - name: Build ACE Assistant Setup.exe
-        shell: powershell
-        run: |
-          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-                    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) { choco install innosetup -y --no-progress | Out-Host; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          & $iscc setup\ace-assistant.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ace-assistant-setup
-          path: setup/ACE Assistant Setup.exe
       - name: Setup wizard - Ace follows the mouse, hover and click (screenshots of a real run)
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File setup\test-setup-ui.ps1

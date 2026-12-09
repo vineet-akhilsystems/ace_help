@@ -70,7 +70,7 @@ const
   StepCount = 6;
   TipEvery = 200;                  { ticks per tip, about 7 seconds }
   WHITENESS = $00FF0062; SRCCOPY = $00CC0020;
-  InkColor = $1D1F1B; DoneColor = $666B5F; WaitColor = $A0A59A;   { BGR }
+  InkColor = $1D1F1B; DoneColor = $666B5F; WaitColor = $A0A59A; FailColor = $2B2BC0;   { BGR }
 
 type
   TAcePoint = record
@@ -78,7 +78,7 @@ type
   end;
 
 var
-  Stage, Back, Body, Faces, Shadows, PendingIcon, DoneIcon: TBitmapImage;
+  Stage, Back, Body, Faces, Shadows, PendingIcon, DoneIcon, FailedIcon: TBitmapImage;
   SpinIcon: array[0..7] of TBitmapImage;
   StepIcon: array[1..6] of TBitmapImage;
   StepLabel: array[1..6] of TNewStaticText;
@@ -88,13 +88,15 @@ var
   MoodUntil, BlinkAt, BlinkStart, LookUntil, GlanceAt, LastMoveAt, BubbleUntil, LiftBackAt: DWORD;
   LookX, LookY: Integer;
   LastCursor: TAcePoint;
-  Hover: Boolean;
+  Hover, Failed: Boolean;
   LiftV, LiftVel, LiftTarget, PupilX, PupilY: Extended;
 
 function SetTimer(hWnd: LongWord; nIDEvent, uElapse: LongWord; lpTimerFunc: LongWord): LongWord;
   external 'SetTimer@user32.dll stdcall';
 function KillTimer(hWnd: LongWord; uIDEvent: LongWord): BOOL;
   external 'KillTimer@user32.dll stdcall';
+function GetTickCount(): DWORD;
+  external 'GetTickCount@kernel32.dll stdcall';
 function GetCursorPos(var Point: TAcePoint): BOOL;
   external 'GetCursorPos@user32.dll stdcall';
 function ScreenToClient(Wnd: HWND; var Point: TAcePoint): BOOL;
@@ -296,11 +298,21 @@ begin
   Clicks := Clicks + 1;
 end;
 
-{ Marks steps before N done, N running, the rest waiting (N = StepCount + 1: all done). Called before each step. }
+{ Marks steps before N done, N running, the rest waiting (N = StepCount + 1: all done). Called before each step.
+  Once a step has failed (run-step.ps1 wrote error.txt and skips the rest), that step stays marked and nothing moves on. }
 procedure ShowStep(N: Integer);
 var
   I: Integer;
 begin
+  if Failed then Exit;
+  if (CurrentStep >= 1) and (CurrentStep <= StepCount) and FileExists(ExpandConstant('{#State}\error.txt')) then
+  begin
+    Failed := True;
+    StepIcon[CurrentStep].Bitmap := FailedIcon.Bitmap;
+    StepLabel[CurrentStep].Font.Color := FailColor;
+    CurrentStep := 0;
+    Exit;
+  end;
   CurrentStep := N;
   LastSpin := -1;
   for I := 1 to StepCount do
@@ -352,11 +364,13 @@ begin
   ExtractTemporaryFile('shadows.bmp');
   ExtractTemporaryFile('pending.bmp');
   ExtractTemporaryFile('done.bmp');
+  ExtractTemporaryFile('failed.bmp');
   Body := Holder('body.bmp');
   Faces := Holder('faces.bmp');
   Shadows := Holder('shadows.bmp');
   PendingIcon := Holder('pending.bmp');
   DoneIcon := Holder('done.bmp');
+  FailedIcon := Holder('failed.bmp');
   for I := 0 to 7 do
   begin
     ExtractTemporaryFile('spin' + IntToStr(I) + '.bmp');
@@ -368,8 +382,9 @@ begin
 
   Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(16);
   Size := ScaleY(AceH);
-  Room := Page.Height - Top - ScaleY(48);
+  Room := Page.Height - Top - ScaleY(56);   { the bubble and the tip go below him }
   if Size > Room then Size := Room;
+  if Size < ScaleY(64) then Size := ScaleY(64);
   Width := Size * AceW div AceH;
   Stage := TBitmapImage.Create(WizardForm);
   Stage.Parent := Page;
@@ -490,9 +505,9 @@ begin
   end;
   if CurStep = ssPostInstall then
   begin
+    ShowStep(StepCount + 1);   { all ticked, or the failed step marked }
     if SetupSucceeded() then
     begin
-      ShowStep(StepCount + 1);
       Mood := FaceHappy;
       MoodUntil := GetTickCount + 60000;
       Say('All set!');
@@ -500,6 +515,7 @@ begin
     end;
     if AceTimer <> 0 then
       KillTimer(0, AceTimer);
+    AceTimer := 0;
     WizardForm.ProgressGauge.Style := npbstNormal;
     if not SetupSucceeded() then
     begin
@@ -507,6 +523,14 @@ begin
       MsgBox('Setup did not finish.' + #13#10#13#10 + String(Message), mbError, MB_OK);
     end;
   end;
+end;
+
+{ Cancelled or stopped during the steps: stop the timer before Setup closes. }
+procedure DeinitializeSetup();
+begin
+  if AceTimer <> 0 then
+    KillTimer(0, AceTimer);
+  AceTimer := 0;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
