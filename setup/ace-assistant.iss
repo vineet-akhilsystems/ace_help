@@ -99,7 +99,7 @@ function GetCursorPos(var Point: TAcePoint): BOOL;
   external 'GetCursorPos@user32.dll stdcall';
 function ScreenToClient(Wnd: HWND; var Point: TAcePoint): BOOL;
   external 'ScreenToClient@user32.dll stdcall';
-function BitBlt(Dest: HDC; X, Y, Width, Height: Integer; Src: HDC; SrcX, SrcY: Integer; Rop: DWORD): BOOL;
+function BitBlt(Dest: LongWord; X, Y, Width, Height: Integer; Src: LongWord; SrcX, SrcY: Integer; Rop: DWORD): BOOL;
   external 'BitBlt@gdi32.dll stdcall';
 
 { Short lines shown under the page while the steps run, in turn. }
