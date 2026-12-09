@@ -3,6 +3,10 @@
 import {updateNote} from './settings';
 
 export const WHATS_NEW = [
+  {date: '2026-12-09', title: 'A clearer Setup on new computers', items: [
+    'Setup now shows its six steps as a checklist that ticks off as each one finishes.',
+    'Ace, the app\'s green tile, keeps you company while it installs: his eyes follow your mouse and he answers a click.',
+  ]},
   {date: '2026-12-08', title: 'Leave and filled days are kept safe', items: [
     'Days you mark as leave and the days found filled in ACE are now kept even when Windows or another program holds the file for a moment.',
     'If a check of ACE fails, a day already found filled stays filled instead of showing "Could not check ACE".',

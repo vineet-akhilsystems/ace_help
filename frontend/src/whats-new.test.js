@@ -5,9 +5,9 @@ const list = [{date: '2026-12-02', title: 'B', items: ['b']}, {date: '2026-11-20
 
 describe('WHATS_NEW', () => {
   it('is newest first, starts with the safe-status release and has no version numbers', () => {
-    expect(WHATS_NEW[0].date).toBe('2026-12-08');
-    expect(WHATS_NEW[0].title).toBe('Leave and filled days are kept safe');
-    expect(WHATS_NEW[1].title).toBe('Check timesheet tickets before they are created');
+    expect(WHATS_NEW[0].date).toBe('2026-12-09');
+    expect(WHATS_NEW[0].title).toBe('A clearer Setup on new computers');
+    expect(WHATS_NEW[1].title).toBe('Leave and filled days are kept safe');
     const dates = WHATS_NEW.map(e => e.date);
     expect([...dates].sort().reverse()).toEqual(dates);
     expect(JSON.stringify(WHATS_NEW)).not.toMatch(/\b1\.\d+\b/);

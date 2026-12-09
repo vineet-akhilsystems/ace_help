@@ -38,16 +38,16 @@ ClickFinish=Click Finish to close Setup.
 [Files]
 Source: "run-step.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "..\assets\ace.ico"; DestDir: "{#State}"
-; Ace, the little mascot that dances on the installing page (drawn by setup\make-dance-frames.py).
-Source: "dance\frame*.bmp"; Flags: dontcopy
+; Ace and the step checklist icons on the installing page (drawn by setup\make-ace-frames.py).
+Source: "ace\*.bmp"; Flags: dontcopy
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step git"; StatusMsg: "Step 1 of 6: Checking for Git, and installing it if needed..."; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step download"; StatusMsg: "Step 2 of 6: Downloading the latest ACE Assistant..."; Flags: runhidden waituntilterminated; AfterInstall: ShowVersion
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step prereqs"; StatusMsg: "Step 3 of 6: Installing Python, Node.js and Google Chrome if they are missing (can take 5 to 10 minutes)..."; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step build"; StatusMsg: "Step 4 of 6: Preparing the app (about 3 minutes)..."; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step agents"; StatusMsg: "Step 5 of 6: Connecting the AI helpers already on this computer..."; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step shortcuts"; StatusMsg: "Step 6 of 6: Adding ACE Assistant to your desktop and Start menu..."; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step git"; StatusMsg: "Step 1 of 6: Checking for Git, and installing it if needed..."; Flags: runhidden waituntilterminated; BeforeInstall: ShowStep(1)
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step download"; StatusMsg: "Step 2 of 6: Downloading the latest ACE Assistant..."; Flags: runhidden waituntilterminated; AfterInstall: ShowVersion; BeforeInstall: ShowStep(2)
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step prereqs"; StatusMsg: "Step 3 of 6: Installing Python, Node.js and Google Chrome if they are missing (can take 5 to 10 minutes)..."; Flags: runhidden waituntilterminated; BeforeInstall: ShowStep(3)
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step build"; StatusMsg: "Step 4 of 6: Preparing the app (about 3 minutes)..."; Flags: runhidden waituntilterminated; BeforeInstall: ShowStep(4)
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step agents"; StatusMsg: "Step 5 of 6: Connecting the AI helpers already on this computer..."; Flags: runhidden waituntilterminated; BeforeInstall: ShowStep(5)
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{tmp}\run-step.ps1"" -Step shortcuts"; StatusMsg: "Step 6 of 6: Adding ACE Assistant to your desktop and Start menu..."; Flags: runhidden waituntilterminated; BeforeInstall: ShowStep(6)
 Filename: "{#AppDir}\.venv\Scripts\pythonw.exe"; Parameters: "-m backend.launcher"; WorkingDir: "{#AppDir}"; Description: "Open ACE Assistant now"; Flags: postinstall nowait skipifsilent; Check: SetupSucceeded
 
 [UninstallRun]
@@ -55,83 +55,374 @@ Filename: "{#AppDir}\.venv\Scripts\pythonw.exe"; Parameters: "-m backend.launche
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$d = Join-Path $env:USERPROFILE 'ace_portal_automation'; Get-CimInstance Win32_Process -Filter \""Name like 'python%'\"" | Where-Object {{ $_.CommandLine -like ('*' + $d + '*') -or $_.ExecutablePath -like ($d + '*') } | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Unregister-ScheduledTask -TaskName 'ACE Assistant update' -Confirm:$false -ErrorAction SilentlyContinue; foreach ($p in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {{ Remove-Item (Join-Path $p 'ACE Assistant.lnk') -ErrorAction SilentlyContinue }; Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'ACE Assistant' -ErrorAction SilentlyContinue;"""; Flags: runhidden waituntilterminated; RunOnceId: "StopAndClean"
 
 [Code]
+{ Ace, the app's "a." tile, sits on the installing page beside a checklist of the steps. His eyes follow the mouse;
+  he lifts when the mouse is over him, answers a click, blinks, looks at the checklist when a step finishes and gets
+  sleepy when nobody moves the mouse. Every tick builds his picture from the pieces drawn by setup\make-ace-frames.py
+  (the tile, one face cell, one shadow) with BitBlt, so no picture needs transparency. }
 const
-  DanceFrames = 8;
-  DanceMs = 130;       { one frame; the whole dance loops about once a second }
-  LineEvery = 46;      { frames per message, about 6 seconds }
-  DanceSize = 160;
+  TickMs = 33;                     { about 30 pictures a second }
+  AceW = 160; AceH = 170; BodyH = 146;
+  FaceX = 40; FaceY = 46; FaceW = 80; FaceH = 40; FaceCols = 10;
+  Grid = 9;                        { pupil positions per axis }
+  { face cells, in the order of face_list() in make-ace-frames.py }
+  FaceHover = 81; FaceBlink = 162; FaceHoverBlink = 164; FaceSleepy = 166;
+  FaceSurprised = 167; FaceHappy = 168; FaceWink = 169;
+  StepCount = 6;
+  TipEvery = 200;                  { ticks per tip, about 7 seconds }
+  WHITENESS = $00FF0062; SRCCOPY = $00CC0020;
+  InkColor = $1D1F1B; DoneColor = $666B5F; WaitColor = $A0A59A;   { BGR }
+
+type
+  TAcePoint = record
+    X, Y: Longint;
+  end;
 
 var
-  DanceImage: TBitmapImage;
-  DanceText: TNewStaticText;
-  DanceFrame, DanceTicks, DanceLine: Integer;
-  DanceTimer: LongWord;
+  Stage, Back, Body, Faces, Shadows, PendingIcon, DoneIcon: TBitmapImage;
+  SpinIcon: array[0..7] of TBitmapImage;
+  StepIcon: array[1..6] of TBitmapImage;
+  StepLabel: array[1..6] of TNewStaticText;
+  Bubble, Tip: TNewStaticText;
+  AceTimer: LongWord;
+  Ticks, CurrentStep, Clicks, Mood, Glance, LastKey, LastSpin, TipAt: Integer;
+  MoodUntil, BlinkAt, BlinkStart, LookUntil, GlanceAt, LastMoveAt, BubbleUntil, LiftBackAt: DWORD;
+  LookX, LookY: Integer;
+  LastCursor: TAcePoint;
+  Hover: Boolean;
+  LiftV, LiftVel, LiftTarget, PupilX, PupilY: Extended;
 
 function SetTimer(hWnd: LongWord; nIDEvent, uElapse: LongWord; lpTimerFunc: LongWord): LongWord;
   external 'SetTimer@user32.dll stdcall';
 function KillTimer(hWnd: LongWord; uIDEvent: LongWord): BOOL;
   external 'KillTimer@user32.dll stdcall';
+function GetCursorPos(var Point: TAcePoint): BOOL;
+  external 'GetCursorPos@user32.dll stdcall';
+function ScreenToClient(Wnd: HWND; var Point: TAcePoint): BOOL;
+  external 'ScreenToClient@user32.dll stdcall';
+function BitBlt(Dest: HDC; X, Y, Width, Height: Integer; Src: HDC; SrcX, SrcY: Integer; Rop: DWORD): BOOL;
+  external 'BitBlt@gdi32.dll stdcall';
 
-{ What Ace says while the steps run, in turn. }
-function DanceLineText(Index: Integer): String;
+{ Short lines shown under the page while the steps run, in turn. }
+function TipText(Index: Integer): String;
 begin
-  case Index mod 8 of
-    0: Result := 'Ace is dancing while your computer does the heavy lifting.';
-    1: Result := 'The first install takes 5 to 15 minutes. Good time for a chai.';
-    2: Result := 'Fetching Python. It is a big snake, so give it a minute.';
-    3: Result := 'Node.js and Google Chrome are on their way too.';
-    4: Result := 'Tip: after your shift, Ace drafts your day. You review it and press Fill.';
-    5: Result := 'Tip: mark holidays and leave on the Dashboard, so Ace does not remind you about them.';
-    6: Result := 'Slow Wi-Fi? Ace keeps dancing until every piece is in.';
+  case Index mod 5 of
+    0: Result := 'The first install takes 5 to 15 minutes. You can keep working meanwhile.';
+    1: Result := 'ACE Assistant drafts your daily report from your work. Nothing is saved in ACE until you review it.';
+    2: Result := 'It reminds you when a past working day is not filled in ACE yet.';
+    3: Result := 'Mark holidays and leave on the Dashboard, so you are not reminded about them.';
   else
     Result := 'Windows may ask for permission once or twice. That is normal.';
   end;
 end;
 
-function DanceFile(Frame: Integer): String;
+function Clamp(Value, Low, High: Integer): Integer;
 begin
-  Result := ExpandConstant('{tmp}\frame' + IntToStr(Frame) + '.bmp');
+  Result := Value;
+  if Result < Low then Result := Low;
+  if Result > High then Result := High;
 end;
 
-{ One image whose picture is replaced each tick: a new bitmap always repaints, also while a step runs
-  (hiding and showing separate images did not). }
-procedure DanceStep(Wnd: HWND; Msg: UINT; IDEvent: UINT_PTR; Time: DWORD);
+procedure Say(Text: String);
 begin
-  DanceFrame := (DanceFrame + 1) mod DanceFrames;
-  DanceImage.Bitmap.LoadFromFile(DanceFile(DanceFrame));
-  DanceTicks := DanceTicks + 1;
-  if DanceTicks mod LineEvery = 0 then
+  Bubble.Caption := Text;
+  Bubble.Left := Stage.Left + (Stage.Width - Bubble.Width) div 2;
+  Bubble.Visible := True;
+  BubbleUntil := GetTickCount + 1600;
+end;
+
+{ Where Ace looks: a recent mouse position, else the current step or a glance around. }
+procedure LookTarget(Cursor: TAcePoint; T: DWORD; var X, Y: Extended);
+var
+  Row: Integer;
+begin
+  if T < LookUntil then
   begin
-    DanceLine := DanceLine + 1;
-    DanceText.Caption := DanceLineText(DanceLine);
+    X := LookX; Y := LookY;
+  end
+  else if T - LastMoveAt < 4000 then
+  begin
+    X := Cursor.X; Y := Cursor.Y;
+  end
+  else
+  begin
+    if T >= GlanceAt then
+    begin
+      Glance := Random(4);
+      GlanceAt := T + 2200;
+    end;
+    Row := Clamp(CurrentStep, 1, StepCount);
+    case Glance of
+      2: begin X := Stage.Left - ScaleX(200); Y := Stage.Top + ScaleY(80); end;
+      3: begin X := Stage.Left + Stage.Width div 2; Y := Stage.Top - ScaleY(200); end;
+    else
+      begin X := StepIcon[Row].Left + ScaleX(10); Y := StepIcon[Row].Top + ScaleY(10); end;
+    end;
   end;
 end;
 
-{ The installing page: Ace under the progress bar, its message beside it. }
+procedure AceTick(Wnd: HWND; Msg: UINT; IDEvent: UINT_PTR; Time: DWORD);
+var
+  Cursor: TAcePoint;
+  T, B: DWORD;
+  TX, TY, DX, DY, N, Reach, GX, GY, Breathe: Extended;
+  Face, IX, IY, Y, Level, Key, Spin, Phase: Integer;
+  Inside: Boolean;
+begin
+  T := GetTickCount;
+  Ticks := Ticks + 1;
+
+  GetCursorPos(Cursor);
+  if (Cursor.X <> LastCursor.X) or (Cursor.Y <> LastCursor.Y) then
+  begin
+    LastCursor := Cursor;
+    LastMoveAt := T;
+  end;
+  ScreenToClient(WizardForm.InstallingPage.Handle, Cursor);
+  Inside := (Cursor.X >= Stage.Left) and (Cursor.X < Stage.Left + Stage.Width) and
+            (Cursor.Y >= Stage.Top) and (Cursor.Y < Stage.Top + Stage.Height);
+  if Inside and not Hover then
+  begin
+    Hover := True;
+    LiftTarget := -6;
+    if T >= MoodUntil then Say('Hi! Setup is running.');
+  end
+  else if Hover and not Inside then
+  begin
+    Hover := False;
+    LiftTarget := 0;
+  end;
+  if (LiftBackAt <> 0) and (T >= LiftBackAt) then
+  begin
+    LiftBackAt := 0;
+    if Hover then LiftTarget := -6 else LiftTarget := 0;
+  end;
+
+  { A spring, so lifts and bounces overshoot a little and settle. }
+  LiftVel := LiftVel + (-260 * (LiftV - LiftTarget) - 18 * LiftVel) * (TickMs / 1000);
+  LiftV := LiftV + LiftVel * (TickMs / 1000);
+  Phase := Ticks mod 90;                       { a slow breath, 3 seconds }
+  Breathe := Abs(Phase / 45.0 - 1) - 1;
+  Y := Clamp(Round(LiftV + Breathe), -18, 3);
+  Level := Clamp(-Y div 2, 0, 7);
+
+  { Pupils ease toward the target. }
+  LookTarget(Cursor, T, TX, TY);
+  DX := TX - (Stage.Left + Stage.Width / 2);
+  DY := TY - (Stage.Top + Stage.Height * (66 + Y) / AceH);
+  N := Abs(DX) + Abs(DY);
+  if N < 1 then N := 1;
+  Reach := N / ScaleX(120);
+  if Reach > 1 then Reach := 1;
+  GX := DX / N * Reach * 1.3;
+  GY := DY / N * Reach * 1.3;
+  if GX > 1 then GX := 1;
+  if GX < -1 then GX := -1;
+  if GY > 1 then GY := 1;
+  if GY < -1 then GY := -1;
+  PupilX := PupilX + (GX - PupilX) * 0.25;
+  PupilY := PupilY + (GY - PupilY) * 0.25;
+
+  if (Mood >= 0) and (T < MoodUntil) then
+    Face := Mood
+  else
+  begin
+    Mood := -1;
+    if T >= BlinkAt then
+    begin
+      BlinkStart := T;
+      if Random(5) = 0 then BlinkAt := T + 320 else BlinkAt := T + 2500 + Random(3500);
+    end;
+    B := T - BlinkStart;
+    if B < 200 then
+    begin
+      if Hover then Face := FaceHoverBlink else Face := FaceBlink;
+      if (B >= 60) and (B < 140) then Face := Face + 1;
+    end
+    else if not Hover and (T - LastMoveAt > 9000) then
+      Face := FaceSleepy
+    else
+    begin
+      IX := Clamp(Round((PupilX + 1) / 2 * (Grid - 1)), 0, Grid - 1);
+      IY := Clamp(Round((PupilY + 1) / 2 * (Grid - 1)), 0, Grid - 1);
+      Face := IY * Grid + IX;
+      if Hover then Face := Face + FaceHover;
+    end;
+  end;
+
+  { Redraw only when the picture changes. }
+  Key := Face * 1000 + (Y + 50) * 10 + Level;
+  if Key <> LastKey then
+  begin
+    LastKey := Key;
+    BitBlt(Back.Bitmap.Canvas.Handle, 0, 0, AceW, AceH, 0, 0, 0, WHITENESS);
+    BitBlt(Back.Bitmap.Canvas.Handle, 0, BodyH, AceW, AceH - BodyH, Shadows.Bitmap.Canvas.Handle, 0, Level * 24, SRCCOPY);
+    BitBlt(Back.Bitmap.Canvas.Handle, 0, Y, AceW, BodyH, Body.Bitmap.Canvas.Handle, 0, 0, SRCCOPY);
+    BitBlt(Back.Bitmap.Canvas.Handle, FaceX, FaceY + Y, FaceW, FaceH, Faces.Bitmap.Canvas.Handle,
+           (Face mod FaceCols) * FaceW, (Face div FaceCols) * FaceH, SRCCOPY);
+    Stage.Bitmap.Canvas.Draw(0, 0, Back.Bitmap);   { through the canvas, so the image repaints }
+  end;
+
+  if (CurrentStep >= 1) and (CurrentStep <= StepCount) then
+  begin
+    Spin := (Ticks div 3) mod 8;
+    if Spin <> LastSpin then
+    begin
+      LastSpin := Spin;
+      StepIcon[CurrentStep].Bitmap := SpinIcon[Spin].Bitmap;
+    end;
+  end;
+  if Bubble.Visible and (T >= BubbleUntil) then Bubble.Visible := False;
+  if Ticks mod TipEvery = 0 then
+  begin
+    TipAt := TipAt + 1;
+    Tip.Caption := TipText(TipAt);
+  end;
+end;
+
+procedure AceClick(Sender: TObject);
+var
+  T: DWORD;
+begin
+  T := GetTickCount;
+  LiftTarget := -12;
+  LiftBackAt := T + 180;
+  case Clicks mod 3 of
+    0: begin Mood := FaceHappy; Say('Thanks for waiting.'); end;
+    1: begin Mood := FaceSurprised; LiftTarget := -16; Say('Oh!'); end;
+  else
+    begin Mood := FaceWink; Say('Almost there.'); end;
+  end;
+  MoodUntil := T + 900;
+  Clicks := Clicks + 1;
+end;
+
+{ Marks steps before N done, N running, the rest waiting (N = StepCount + 1: all done). Called before each step. }
+procedure ShowStep(N: Integer);
+var
+  I: Integer;
+begin
+  CurrentStep := N;
+  LastSpin := -1;
+  for I := 1 to StepCount do
+  begin
+    if I < N then
+    begin
+      StepIcon[I].Bitmap := DoneIcon.Bitmap;
+      StepLabel[I].Font.Style := [];
+      StepLabel[I].Font.Color := DoneColor;
+    end
+    else if I = N then
+    begin
+      StepLabel[I].Font.Style := [fsBold];
+      StepLabel[I].Font.Color := InkColor;
+    end
+    else
+    begin
+      StepIcon[I].Bitmap := PendingIcon.Bitmap;
+      StepLabel[I].Font.Style := [];
+      StepLabel[I].Font.Color := WaitColor;
+    end;
+  end;
+  if N > 1 then
+  begin
+    { glance at the step that just finished, with a small nod }
+    LookX := StepIcon[N - 1].Left + ScaleX(10);
+    LookY := StepIcon[N - 1].Top + ScaleY(10);
+    LookUntil := GetTickCount + 1200;
+    LiftTarget := 3;
+    LiftBackAt := GetTickCount + 150;
+  end;
+end;
+
+function Holder(Name: String): TBitmapImage;
+begin
+  Result := TBitmapImage.Create(WizardForm);
+  Result.Bitmap.LoadFromFile(ExpandConstant('{tmp}\' + Name));
+end;
+
+{ The installing page: Ace under the progress bar, the steps beside him, a tip at the bottom. }
 procedure InitializeWizard();
 var
-  I, Top, Size: Integer;
+  I, Top, Size, Width, Left, Room: Integer;
   Page: TNewNotebookPage;
 begin
   Page := WizardForm.InstallingPage;
-  Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(12);
-  Size := Page.Height - Top - ScaleY(4);
-  if Size > ScaleY(DanceSize) then
-    Size := ScaleY(DanceSize);
-  for I := 0 to DanceFrames - 1 do
-    ExtractTemporaryFile('frame' + IntToStr(I) + '.bmp');
-  DanceImage := TBitmapImage.Create(WizardForm);
-  DanceImage.Parent := Page;
-  DanceImage.SetBounds(0, Top, Size, Size);
-  DanceImage.Stretch := True;
-  DanceImage.Bitmap.LoadFromFile(DanceFile(0));
-  DanceText := TNewStaticText.Create(WizardForm);
-  DanceText.Parent := Page;
-  DanceText.AutoSize := False;
-  DanceText.WordWrap := True;
-  DanceText.SetBounds(Size + ScaleX(16), Top + Size div 3, WizardForm.ProgressGauge.Width - Size - ScaleX(16), ScaleY(60));
-  DanceText.Font.Size := 10;
-  DanceText.Caption := DanceLineText(0);
+  ExtractTemporaryFile('body.bmp');
+  ExtractTemporaryFile('faces.bmp');
+  ExtractTemporaryFile('shadows.bmp');
+  ExtractTemporaryFile('pending.bmp');
+  ExtractTemporaryFile('done.bmp');
+  Body := Holder('body.bmp');
+  Faces := Holder('faces.bmp');
+  Shadows := Holder('shadows.bmp');
+  PendingIcon := Holder('pending.bmp');
+  DoneIcon := Holder('done.bmp');
+  for I := 0 to 7 do
+  begin
+    ExtractTemporaryFile('spin' + IntToStr(I) + '.bmp');
+    SpinIcon[I] := Holder('spin' + IntToStr(I) + '.bmp');
+  end;
+  Back := TBitmapImage.Create(WizardForm);
+  Back.Bitmap.Width := AceW;
+  Back.Bitmap.Height := AceH;
+
+  Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(16);
+  Size := ScaleY(AceH);
+  Room := Page.Height - Top - ScaleY(48);
+  if Size > Room then Size := Room;
+  Width := Size * AceW div AceH;
+  Stage := TBitmapImage.Create(WizardForm);
+  Stage.Parent := Page;
+  Stage.SetBounds(ScaleX(8), Top, Width, Size);
+  Stage.Stretch := True;
+  Stage.Bitmap.Width := AceW;
+  Stage.Bitmap.Height := AceH;
+  Stage.Cursor := crHand;
+  Stage.OnClick := @AceClick;
+
+  Bubble := TNewStaticText.Create(WizardForm);
+  Bubble.Parent := Page;
+  Bubble.AutoSize := True;
+  Bubble.Top := Top + Size + ScaleY(2);
+  Bubble.Font.Color := DoneColor;
+  Bubble.Visible := False;
+
+  Left := Stage.Left + Width + ScaleX(32);
+  for I := 1 to StepCount do
+  begin
+    StepIcon[I] := TBitmapImage.Create(WizardForm);
+    StepIcon[I].Parent := Page;
+    StepIcon[I].SetBounds(Left, Top + ScaleY(8) + (I - 1) * ScaleY(26), ScaleX(20), ScaleY(20));
+    StepIcon[I].Stretch := True;
+    StepLabel[I] := TNewStaticText.Create(WizardForm);
+    StepLabel[I].Parent := Page;
+    StepLabel[I].AutoSize := True;
+    StepLabel[I].Left := Left + ScaleX(32);
+    StepLabel[I].Top := StepIcon[I].Top + ScaleY(2);
+  end;
+  StepLabel[1].Caption := 'Checking for Git';
+  StepLabel[2].Caption := 'Downloading the latest ACE Assistant';
+  StepLabel[3].Caption := 'Installing Python, Node.js and Chrome';
+  StepLabel[4].Caption := 'Preparing the app';
+  StepLabel[5].Caption := 'Connecting the AI helpers';
+  StepLabel[6].Caption := 'Adding shortcuts';
+  ShowStep(0);
+
+  Tip := TNewStaticText.Create(WizardForm);
+  Tip.Parent := Page;
+  Tip.AutoSize := False;
+  Tip.WordWrap := True;
+  Tip.SetBounds(0, Page.Height - ScaleY(30), Page.Width, ScaleY(30));
+  Tip.Font.Color := DoneColor;
+  Tip.Caption := TipText(0);
+
+  Mood := -1;
+  LastKey := -1;
+  LastSpin := -1;
+  BlinkAt := GetTickCount + 1800;
+  GetCursorPos(LastCursor);
+  LastMoveAt := GetTickCount;
+  AceTick(0, 0, 0, 0);
 end;
 
 function ErrorFile(): String;
@@ -193,14 +484,22 @@ begin
   begin
     DeleteFile(ErrorFile());  { a message from an earlier, failed run }
     DeleteFile(ExpandConstant('{#State}\version.txt'));
-    DanceTimer := SetTimer(0, 0, DanceMs, CreateCallback(@DanceStep));  { Ace dances while the steps run }
+    AceTimer := SetTimer(0, 0, TickMs, CreateCallback(@AceTick));  { Ace and the checklist move while the steps run }
     { The steps take minutes and report no percentage: keep the bar moving so it is clear Setup is working. }
     WizardForm.ProgressGauge.Style := npbstMarquee;
   end;
   if CurStep = ssPostInstall then
   begin
-    if DanceTimer <> 0 then
-      KillTimer(0, DanceTimer);
+    if SetupSucceeded() then
+    begin
+      ShowStep(StepCount + 1);
+      Mood := FaceHappy;
+      MoodUntil := GetTickCount + 60000;
+      Say('All set!');
+      AceTick(0, 0, 0, 0);
+    end;
+    if AceTimer <> 0 then
+      KillTimer(0, AceTimer);
     WizardForm.ProgressGauge.Style := npbstNormal;
     if not SetupSucceeded() then
     begin

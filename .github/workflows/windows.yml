@@ -58,7 +58,7 @@ jobs:
         with:
           name: ace-assistant-setup
           path: setup/ACE Assistant Setup.exe
-      - name: Setup wizard shows Ace dancing (screenshots of a real run)
+      - name: Setup wizard: Ace follows the mouse, hover and click (screenshots of a real run)
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File setup\test-setup-ui.ps1
       - uses: actions/upload-artifact@v4
