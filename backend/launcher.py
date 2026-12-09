@@ -28,8 +28,9 @@ from pathlib import Path
 from backend import autostart, notify
 from backend.app_rules import clock, day_start, lunch_time, record_day_start, today_ist
 from backend.config import NO_WINDOW, ROOT, RUNTIME, setting, timesheet_autosave
-from backend.daily_watch import (FIRST_TICK, STATE_FILE, TICK, BackendClient, fill_overdue, first_reminder_day,
-                                 load_state, message, reconcile, remind_unfilled, review_day, run_once, save_state)
+from backend.daily_watch import (FIRST_TICK, STATE_FILE, TICK, BackendClient, day_end, fill_overdue,
+                                 first_reminder_day, load_state, message, reconcile, remind_today, remind_unfilled,
+                                 review_day, run_once, save_state)
 
 HOST = '127.0.0.1'
 ICON = ROOT / 'assets' / 'ace.ico'
@@ -293,18 +294,20 @@ def watch_tick(url: str, icon_holder: dict, now, client, open_url, send) -> None
                 outcomes += fill_overdue(client, now(), today, state, auto_fill_at())
             except Exception as exc:  # the drafted days are still reported
                 log_watch(f'auto-fill failed: {exc!r}')
-        try:
-            reminders = remind_unfilled(client, now(), today, start, state, {o.day for o in outcomes}, override, lunch)
-            reopen = first_reminder_day(reminders, state, today)
-        except Exception as exc:  # the other outcomes are still reported
-            log_watch(f'reminder failed: {exc!r}')
+        for remind in (remind_unfilled, remind_today):  # past days, then today before the day ends
+            try:
+                reminders += remind(client, now(), today, start, state, {o.day for o in outcomes + reminders},
+                                    override, lunch)
+            except Exception as exc:  # the other outcomes are still reported
+                log_watch(f'reminder failed: {exc!r}')
+        reopen = first_reminder_day(reminders, state, today)
     finally:  # keep the tries and done days counted before a failure
         save_state(STATE_FILE, state, today)
     outcomes = reconcile(outcomes) + reminders
     if not outcomes:
         return
     log_watch(', '.join(f'{o.day.isoformat()} {o.kind}' for o in outcomes))
-    text = message(outcomes)
+    text = message(outcomes, day_end(start, override, lunch))
     if text:
         send(text, TITLE, icon_holder.get('icon'))
     day = review_day(outcomes)

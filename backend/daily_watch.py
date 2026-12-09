@@ -19,6 +19,8 @@ FIRST_TICK = 60
 CATCHUP_DAYS = 3
 KEEP_DAYS = 14
 FILL_BY = time(11, 0)  # a past day should be in ACE by this time the next working morning (asked 2026-12-08)
+TODAY_LEAD = 30  # today is drafted this long before the day ends, to be filled before leaving (asked 2026-12-09)
+TODAY_REMIND_EVERY = 15  # then a reminder every 15 minutes until the day ends while today is still empty in ACE
 IN_USE_NOTICE_MINUTES = 60  # a day the user still has open this long after the fill time gets one notice a morning
 STATE_FILE = RUNTIME / 'daily_watch.json'
 BUSY = 'ACE is busy'  # how app_session.busy_message starts: ACE is doing another job, not a failure
@@ -44,6 +46,30 @@ def shift_end(start: str, override: str = '', lunch: bool = False) -> time:
     return time(end // 60, end % 60)
 
 
+def _time(minutes: int) -> time:
+    minutes = max(0, min(minutes, 23 * 60 + 59))
+    return time(minutes // 60, minutes % 60)
+
+
+def _of(moment: time) -> int:
+    return moment.hour * 60 + moment.minute
+
+
+def evening_at(start: str, override: str = '', lunch: bool = False) -> time:
+    """When today is drafted: ACE_DAILY_WATCH_AT when set (for tests), else TODAY_LEAD minutes before the shift ends."""
+    if override:
+        try:
+            return time.fromisoformat(override.strip())
+        except ValueError:
+            pass
+    return _time(_of(shift_end(start, '', lunch)) - TODAY_LEAD)
+
+
+def day_end(start: str, override: str = '', lunch: bool = False) -> time:
+    """The end of today that the messages name: TODAY_LEAD minutes after the draft (the shift end, unless overridden)."""
+    return _time(_of(evening_at(start, override, lunch)) + TODAY_LEAD)
+
+
 def catchup_start(start: str) -> time:
     begin = _clock(start) - 30
     return time(begin // 60, begin % 60)
@@ -64,7 +90,7 @@ def due_items(now: datetime, today: date, start: str, state: dict, override: str
             if app_rules.is_working_day(day):
                 days.append(day)
         items += [Item(item_id('catchup', today, d), 'catchup', d) for d in reversed(days)]
-    if now.date() == today and app_rules.is_working_day(today) and now.time() >= shift_end(start, override, lunch):
+    if now.date() == today and app_rules.is_working_day(today) and now.time() >= evening_at(start, override, lunch):
         items.append(Item(item_id('evening', today, today), 'evening', today))
     done, tries = set(state.get('done', [])), state.get('tries', {})
     return [i for i in items if i.id not in done and tries.get(i.id, 0) < MAX_TRIES]
@@ -247,7 +273,7 @@ def run_once(client, now: datetime, today: date, start: str, state: dict, prefer
         tries[item.id] = tries.get(item.id, 0) + 1
         return (True, exhausted) if tries[item.id] >= MAX_TRIES else (False, None)
 
-    evening_since = datetime.combine(today, shift_end(start, override, lunch)).astimezone()
+    evening_since = datetime.combine(today, evening_at(start, override, lunch)).astimezone()
     for item in due_items(now, today, start, state, override, lunch):
         if unreadable:
             finished, kind = count_try(item, 'unreadable')
@@ -260,6 +286,9 @@ def run_once(client, now: datetime, today: date, start: str, state: dict, prefer
             finished, kind, exhausted = _handle_day(client, item.day, preferred_agent, since)
             if exhausted == 'busy':
                 break
+            if kind == 'drafted' and item.slot == 'evening' and now.time() < day_end(start, override, lunch):
+                kind = 'today_drafted'  # its message names the end of the day; after it the plain wording is used
+                state.setdefault('done', []).append(item_id('opened', today, today))  # its review opens today once
             if not finished:
                 unreadable = exhausted == 'unreadable'
                 finished, kind = count_try(item, exhausted)
@@ -377,6 +406,42 @@ def remind_unfilled(client, now: datetime, today: date, start: str, state: dict,
     return outcomes
 
 
+def remind_today(client, now: datetime, today: date, start: str, state: dict, told=(), override: str = '',
+                 lunch: bool = False) -> list[Outcome]:
+    """Today, still empty in ACE, gets a reminder every TODAY_REMIND_EVERY minutes after its draft until the day
+    ends (asked 2026-12-09: fill ACE in the last 30 minutes of the day). One ACE read per slot; a filled or leave day
+    is not read again today; a busy ACE is tried again next tick. Updates `state` (the caller saves it).
+    """
+    if now.date() != today or not app_rules.is_working_day(today):
+        return []
+    first, last, minute = (_of(evening_at(start, override, lunch)) + TODAY_REMIND_EVERY,
+                           _of(day_end(start, override, lunch)), _of(now.time()))
+    slots = [s for s in range(first, last + 1, TODAY_REMIND_EVERY) if s <= minute < s + TODAY_REMIND_EVERY]
+    if not slots:
+        return []
+    done = state.setdefault('done', [])
+    quiet, id_ = item_id('quiet', today, today), item_id('remind', today, today) + '@' + _time(slots[0]).strftime('%H:%M')
+    if quiet in done or id_ in done:
+        return []
+    if today in told:
+        done.append(id_)
+        return []
+    status = (client.check_day(today) or {}).get('status', 'unchecked')
+    if status == 'busy':  # read again next tick
+        return []
+    done.append(id_)  # only after a read: a failed one is tried again next tick
+    if status in QUIET:
+        done.append(quiet)
+        return []
+    if status == 'unchecked':  # the slot is spent: one sign-in attempt per slot
+        return []
+    if status == 'partial':
+        done.append(quiet)
+        return [Outcome(today, 'partial')]
+    drafted = today.isoformat() in {d.get('date') for d in client.drafts() or []}
+    return [Outcome(today, 'today_draft' if drafted else 'today_empty')]
+
+
 def first_reminder_day(reminders: list[Outcome], state: dict, today: date) -> date | None:
     """The oldest reminded day not yet opened today, marked as opened (one browser tab per day, not per slot)."""
     done = state.setdefault('done', [])
@@ -388,6 +453,12 @@ def first_reminder_day(reminders: list[Outcome], state: dict, today: date) -> da
 
 
 SENTENCES = (
+    ('today_drafted', "Your day ends {end_at}. Today's ACE timesheet is drafted: review it and press Fill before you "
+                      "leave."),
+    ('today_draft', 'You have not filled ACE for today yet; please fill it before you leave (your day ends {end_at}). '
+                    'The draft is ready: review it and press Fill.'),
+    ('today_empty', 'You have not filled ACE for today yet; please fill it before you leave (your day ends {end_at}). '
+                    'Open ACE Assistant and type or speak your day.'),
     ('drafted', 'Your ACE timesheet{s} for {dates} {is} drafted. Review {it} and press Fill.'),
     ('no_agent', "{dates} {is}n't filled in ACE. Open ACE Assistant and type or speak your day{s}."),
     ('no_work', 'No work was found for {dates}. If you were on leave, mark {it} on the Dashboard; '
@@ -419,16 +490,18 @@ def _join(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
 
 
-def message(outcomes: list[Outcome]) -> str | None:
+def message(outcomes: list[Outcome], end: time | None = None) -> str | None:
+    """One notification for the tick; `end` is the end of today (day_end) that today's sentences name."""
+    end_at = f'at {end:%H:%M}' if end else 'soon'
     parts = []
     for kind, template in SENTENCES:
         days = sorted({o.day for o in outcomes if o.kind == kind})
         if days:
             words = SINGULAR if len(days) == 1 else PLURAL
-            parts.append(template.format(dates=_join([d.strftime('%a %d %b') for d in days]), **words))
+            parts.append(template.format(dates=_join([d.strftime('%a %d %b') for d in days]), end_at=end_at, **words))
     return ' '.join(parts) or None
 
 
 def review_day(outcomes: list[Outcome]) -> date | None:
-    days = [o.day for o in outcomes if o.kind in ('drafted', 'no_agent', 'no_work', 'auto_invalid')]
+    days = [o.day for o in outcomes if o.kind in ('drafted', 'today_drafted', 'no_agent', 'no_work', 'auto_invalid')]
     return min(days) if days else None

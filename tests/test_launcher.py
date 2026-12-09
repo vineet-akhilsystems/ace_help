@@ -310,7 +310,7 @@ class FakeClient:
         return True
 
 
-def run_watch(monkeypatch, tmp_path, client, outcomes, wanted=True, ticks=1, reminders=()):
+def run_watch(monkeypatch, tmp_path, client, outcomes, wanted=True, ticks=1, reminders=(), today=()):
     from datetime import datetime
     from backend import daily_watch
     sent, opened, calls, synced = [], [], [], []
@@ -321,6 +321,8 @@ def run_watch(monkeypatch, tmp_path, client, outcomes, wanted=True, ticks=1, rem
     monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: not wanted)
     monkeypatch.setattr(launcher, 'run_once', lambda *a, **kw: calls.append(a) or outcomes)
     monkeypatch.setattr(launcher, 'remind_unfilled', lambda *a, **kw: list(reminders))
+    monkeypatch.setattr(launcher, 'remind_today', lambda *a, **kw: list(today))
+    monkeypatch.setattr(launcher, 'day_end', lambda *a, **kw: __import__('datetime').time(19))
     rounds = iter([True] * ticks + [False])
     launcher.watch_daily(None, 'http://x', {'icon': 'ICON'}, pause=lambda s, d: next(rounds),
                          now=lambda: datetime(2026, 12, 1, 19, 30), client=client,
@@ -368,6 +370,7 @@ def test_watch_daily_survives_a_bad_tick(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: True)
     monkeypatch.setattr(launcher, 'run_once', run_once)
     monkeypatch.setattr(launcher, 'remind_unfilled', lambda *a, **kw: [])
+    monkeypatch.setattr(launcher, 'remind_today', lambda *a, **kw: [])
     sent, rounds = [], iter([True, True, False])
     from datetime import datetime
     launcher.watch_daily(None, 'http://x', {}, pause=lambda s, d: next(rounds), now=lambda: datetime(2026, 12, 1, 19, 30),
@@ -389,6 +392,16 @@ def test_watch_daily_reminds_and_opens_the_app_only_when_no_page_is_open(monkeyp
     assert len(sent) == 1 and opened == []  # the day was opened once already today: only the notification
 
 
+def test_watch_daily_reminds_to_fill_today_before_the_day_ends(monkeypatch, tmp_path):
+    from datetime import date
+    from backend.daily_watch import Outcome
+    sent, opened, calls, synced = run_watch(monkeypatch, tmp_path, FakeClient(False), [],
+                                            today=[Outcome(date(2026, 12, 1), 'today_empty')])
+    assert len(sent) == 1 and sent[0][0] == ('You have not filled ACE for today yet; please fill it before you leave '
+                                             '(your day ends at 19:00). Open ACE Assistant and type or speak your day.')
+    assert opened == ['http://x/?review=2026-12-01']  # no page open: the first reminder opens today once
+
+
 def test_a_failing_reminder_still_reports_the_drafts(monkeypatch, tmp_path):
     from datetime import date
     from backend.daily_watch import Outcome
@@ -400,6 +413,7 @@ def test_a_failing_reminder_still_reports_the_drafts(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher.autostart, 'is_current', lambda **kw: True)
     monkeypatch.setattr(launcher, 'run_once', lambda *a, **kw: [Outcome(date(2026, 12, 1), 'drafted')])
     monkeypatch.setattr(launcher, 'remind_unfilled', boom)
+    monkeypatch.setattr(launcher, 'remind_today', boom)
     sent = []
     launcher.watch_tick('http://x', {}, lambda: __import__('datetime').datetime(2026, 12, 2, 9, 30), FakeClient(True),
                         lambda u: None, lambda *a: sent.append(a))

@@ -3,6 +3,10 @@
 import {updateNote} from './settings';
 
 export const WHATS_NEW = [
+  {date: '2026-12-09', title: 'A reminder to fill today before you leave', items: [
+    'Today\'s timesheet is now drafted 30 minutes before your day ends, so you can fill it before you leave.',
+    'Until your day ends, a reminder comes every 15 minutes while today is still empty in ACE.',
+  ]},
   {date: '2026-12-09', title: 'Tickets follow the new ACE guideline', items: [
     'Drafted tickets now get a keyword that names the issue, such as "Prescription Print Issue", for the weekly report.',
     'For an issue, Employee Remarks now give the root cause and the permanent fix when your notes say them.',

@@ -25,8 +25,9 @@ def test_shift_end_waits_an_hour_more_with_a_lunch_break():
 def test_due_items_evening_uses_the_lunch_hour():
     today = date(2026, 12, 1)
     ids = lambda now, lunch: [i.slot for i in due_items(now, today, '08:45', {}, lunch=lunch) if i.slot == 'evening']
-    assert ids(at(today, 18, 30), False) == ['evening'] and ids(at(today, 18, 30), True) == []
-    assert ids(at(today, 19), True) == ['evening']
+    # Today is drafted 30 minutes before the day ends (asked 2026-12-09): 08:45 ends 18:00, or 19:00 with lunch.
+    assert ids(at(today, 17, 29), False) == [] and ids(at(today, 17, 30), False) == ['evening']
+    assert ids(at(today, 18, 29), True) == [] and ids(at(today, 18, 30), True) == ['evening']
     assert daily_watch.catchup_start('08:45') == time(8, 15)
     assert daily_watch.catchup_start('09:45') == time(9, 15)
     assert daily_watch.catchup_start('10:30') == time(10)
@@ -39,9 +40,9 @@ def evening(items):
 def test_evening_due_until_midnight_only():
     today = date(2026, 12, 1)
     state = {'done': [], 'tries': {}}
-    assert evening(due_items(at(today, 18, 59), today, '09:45', state)) == []
+    assert evening(due_items(at(today, 18, 29), today, '09:45', state)) == []
     expected = [Item('evening:2026-12-01:2026-12-01', 'evening', today)]
-    assert evening(due_items(at(today, 19), today, '09:45', state)) == expected
+    assert evening(due_items(at(today, 18, 30), today, '09:45', state)) == expected
     assert evening(due_items(at(today, 22, 30), today, '09:45', state)) == expected
     tomorrow = today + timedelta(days=1)
     assert evening(due_items(at(tomorrow, 0, 30), today, '09:45', state)) == []
@@ -136,7 +137,7 @@ def new_state():
 
 def run(client, state=None, preferred='claude'):
     state = new_state() if state is None else state
-    out = run_once(client, at(TODAY, 19, 5), TODAY, '09:45', state, preferred)
+    out = run_once(client, at(TODAY, 18, 35), TODAY, '09:45', state, preferred)  # inside the last 30 minutes
     return out, state
 
 
@@ -151,16 +152,18 @@ def calls_named(client, name):
 def test_missing_day_is_drafted_and_announced():
     c = FakeClient(['missing'], draft=drafted_result())
     out, state = run(c)
-    assert out == [Outcome(TODAY, 'drafted')]
+    assert out == [Outcome(TODAY, 'today_drafted')]
     assert calls_named(c, 'draft') == [('draft', 'claude', TODAY)]
     assert item_id('evening', TODAY, TODAY) in state['done']
-    assert message(out) == 'Your ACE timesheet for Tue 01 Dec is drafted. Review it and press Fill.'
+    assert message(out, time(19)) == ("Your day ends at 19:00. Today's ACE timesheet is drafted: review it and press "
+                                      "Fill before you leave.")
+    assert review_day(out) == TODAY
 
 
 def test_existing_draft_is_not_redrafted():
     c = FakeClient(['missing'], drafts=[TODAY])
     out, _ = run(c)
-    assert Outcome(TODAY, 'drafted') in out
+    assert Outcome(TODAY, 'today_drafted') in out
     assert calls_named(c, 'draft') == []
 
 
@@ -168,7 +171,7 @@ def test_evening_redrafts_a_draft_made_before_the_shift_end():
     morning = at(TODAY, 11).astimezone().astimezone(timezone.utc).isoformat()
     c = FakeClient(['missing'], drafts=[(TODAY, morning)], draft=drafted_result())
     out, _ = run(c)
-    assert out == [Outcome(TODAY, 'drafted')]
+    assert out == [Outcome(TODAY, 'today_drafted')]
     assert calls_named(c, 'draft') == [('draft', 'claude', TODAY)]
 
 
@@ -206,7 +209,7 @@ def test_busy_ace_is_retried():
         assert run(c, state)[0] == []
         assert state['tries'][eid] == n
     c.checks = ['missing']
-    assert Outcome(TODAY, 'drafted') in run(c, state)[0]
+    assert Outcome(TODAY, 'today_drafted') in run(c, state)[0]
 
 
 def test_unreadable_after_four_tries():
@@ -766,3 +769,80 @@ def test_reminder_messages():
     assert message([Outcome(d1, 'overdue_empty'), Outcome(d2, 'overdue_empty')]) == (
         'ACE is still not filled for Sat 05 Dec and Mon 07 Dec, which were due by 11:00. Open ACE Assistant and type '
         'or speak your days.')
+
+
+def test_today_is_drafted_30_minutes_before_the_day_ends():
+    assert daily_watch.evening_at('09:45') == time(18, 30) and daily_watch.day_end('09:45') == time(19)
+    assert daily_watch.evening_at('08:45') == time(17, 30) and daily_watch.day_end('08:45') == time(18)
+    assert daily_watch.evening_at('09:45', lunch=True) == time(19, 30) and daily_watch.day_end('09:45', lunch=True) == time(20)
+    # ACE_DAILY_WATCH_AT is the draft time itself; the day then ends 30 minutes later.
+    assert daily_watch.evening_at('09:45', '17:30') == time(17, 30) and daily_watch.day_end('09:45', '17:30') == time(18)
+    assert daily_watch.day_end('09:45', '23:45') == time(23, 59)
+
+
+def test_today_is_reminded_every_15_minutes_until_the_day_ends():
+    remind = daily_watch.remind_today
+    c, state = FakeClient(['missing']), {}
+    assert remind(c, at(TODAY, 18, 40), TODAY, '09:45', state) == []  # 18:30 is the draft's own notice
+    assert remind(c, at(TODAY, 18, 45), TODAY, '09:45', state) == [Outcome(TODAY, 'today_empty')]
+    assert remind(c, at(TODAY, 18, 50), TODAY, '09:45', state) == []  # once a slot
+    c.stored = [TODAY]
+    assert remind(c, at(TODAY, 19, 3), TODAY, '09:45', state) == [Outcome(TODAY, 'today_draft')]
+    assert remind(c, at(TODAY, 19, 15), TODAY, '09:45', state) == []  # the day has ended
+    assert len(calls_named(c, 'check_day')) == 2
+    assert message([Outcome(TODAY, 'today_draft')], time(19)) == (
+        'You have not filled ACE for today yet; please fill it before you leave (your day ends at 19:00). '
+        'The draft is ready: review it and press Fill.')
+
+
+def test_today_reminders_stop_once_filled_and_wait_while_ace_is_busy():
+    remind = daily_watch.remind_today
+    c, state = FakeClient(['busy']), {}
+    assert remind(c, at(TODAY, 18, 45), TODAY, '09:45', state) == []
+    c.checks = ['filled']
+    assert remind(c, at(TODAY, 18, 50), TODAY, '09:45', state) == []  # busy spent no slot: read again
+    assert remind(c, at(TODAY, 19), TODAY, '09:45', state) == []  # filled: not read again today
+    assert len(calls_named(c, 'check_day')) == 2
+    # Not on a Sunday, and not for a day this tick already reported.
+    assert remind(FakeClient(['missing']), at(date(2026, 12, 6), 18, 45), date(2026, 12, 6), '09:45', {}) == []
+    assert remind(FakeClient(['missing']), at(TODAY, 18, 45), TODAY, '09:45', {}, told={TODAY}) == []
+
+
+def test_a_late_evening_draft_does_not_say_the_day_is_still_on():
+    c = FakeClient(['missing'], draft=drafted_result())
+    state = new_state()
+    out = run_once(c, at(TODAY, 22), TODAY, '09:45', state, 'claude')  # the PC woke at 22:00
+    assert out == [Outcome(TODAY, 'drafted')] and item_id('opened', TODAY, TODAY) not in state['done']
+    state = new_state()
+    out = run_once(FakeClient(['missing'], draft=drafted_result()), at(TODAY, 18, 35), TODAY, '09:45', state, 'claude')
+    assert out == [Outcome(TODAY, 'today_drafted')] and item_id('opened', TODAY, TODAY) in state['done']
+
+
+def test_a_failed_today_read_keeps_the_slot():
+    import pytest
+
+    class Broken(FakeClient):
+        def check_day(self, day):
+            raise RuntimeError('dropped')
+    state = {}
+    with pytest.raises(RuntimeError):
+        daily_watch.remind_today(Broken(['missing']), at(TODAY, 18, 45), TODAY, '09:45', state)
+    assert daily_watch.remind_today(FakeClient(['missing']), at(TODAY, 18, 50), TODAY, '09:45', state) == [
+        Outcome(TODAY, 'today_empty')]
+    # Unreadable ACE spends the slot (one sign-in per slot); a partly filled day is told once.
+    state = {}
+    assert daily_watch.remind_today(FakeClient([None]), at(TODAY, 18, 45), TODAY, '09:45', state) == []
+    assert daily_watch.remind_today(FakeClient(['missing']), at(TODAY, 18, 50), TODAY, '09:45', state) == []
+    state = {}
+    assert daily_watch.remind_today(FakeClient(['partial']), at(TODAY, 18, 45), TODAY, '09:45', state) == [
+        Outcome(TODAY, 'partial')]
+    assert daily_watch.remind_today(FakeClient(['partial']), at(TODAY, 19), TODAY, '09:45', state) == []
+
+
+def test_today_reminders_follow_lunch_and_the_test_override():
+    remind = daily_watch.remind_today
+    assert remind(FakeClient(['missing']), at(TODAY, 18, 45), TODAY, '09:45', {}, lunch=True) == []  # ends 20:00
+    assert remind(FakeClient(['missing']), at(TODAY, 19, 45), TODAY, '09:45', {}, lunch=True) == [
+        Outcome(TODAY, 'today_empty')]
+    assert remind(FakeClient(['missing']), at(TODAY, 17, 45), TODAY, '09:45', {}, override='17:30') == [
+        Outcome(TODAY, 'today_empty')]

@@ -8,7 +8,7 @@ description: Use when testing or changing the end-of-shift auto-draft, the morni
 ## How the pieces fit
 
 The launcher runs `watch_daily` (`backend/launcher.py`) in a thread; every 5 minutes `watch_tick` asks
-`backend/daily_watch.py` (`due_items`, `run_once`) which days are due: today at day start + 9:15 (+1 h when a lunch break is set, asked 2026-12-01), and the last 3
+`backend/daily_watch.py` (`due_items`, `run_once`) which days are due: today 30 minutes before the day ends (`evening_at`; the end `day_end` is day start + 9:15, +1 h when a lunch break is set, asked 2026-12-01; `ACE_DAILY_WATCH_AT` sets the draft time), and the last 3
 working days from day start − 0:30. The day start is `app_rules.day_start` (the start setting, or with
 `ACE_START_FROM_PC` the switch-on time the watcher recorded in `runtime/day_start.json`). Each day is checked and drafted through the backend over HTTP. `message()` is
 shown with `backend/notify.py`; then `review_day()` picks the day to look at: if `/health` says `pageOpen` the watcher
@@ -27,6 +27,14 @@ a day is filled/leave/partial (no more reads that day), `opened:<today>:<day>` o
 the same tick already reported count as reminded. Busy ACE: nothing counted; unreadable ACE: the whole slot is spent
 (one sign-in per slot). With no app page open, the first reminder of a day opens `/?review=DAY`; later ones only
 notify, and an open page is never switched. Tests: the `remind` tests in `test_daily_watch.py` and `test_launcher.py`.
+
+## Reminders to fill today before the day ends
+
+`daily_watch.remind_today` (asked 2026-12-09): after today's draft (outcome `today_drafted`, "Your day ends at 19:00 …
+press Fill before you leave"), each 15-minute slot up to `day_end` reads today once and reports `today_draft` /
+`today_empty` while it is still empty, or `partial` once. State: `remind:<today>:<today>@HH:MM`, `quiet:<today>:<today>`
+once filled/leave. A busy ACE spends no slot. For a 09:45 start: draft and notice 18:30, reminders 18:45 and 19:00.
+Tests: the `today` tests in `test_daily_watch.py` and `test_launcher.py`.
 
 ## Auto-fill (opt-in, `ACE_AUTO_FILL`)
 
