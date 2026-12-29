@@ -626,6 +626,19 @@ input[type=date], input[type=time], select {
   border-radius: 4px;
 }
 
+/* A text box with ACE's client or module list under it (pick-list.jsx) */
+.pick-list { position: relative; display: block; flex: 1; min-width: 0; }
+.task-ace-fields .pick-list input { width: 100%; }
+.pick-menu { position: absolute; top: 100%; left: 0; z-index: 30; width: 100%; min-width: 240px; max-height: 240px;
+  overflow-y: auto; margin-top: 4px; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(24,48,31,0.14); font-size: 12px; color: #344b3c; }
+.pick-menu [role=option] { display: block; padding: 8px; border-radius: 4px; cursor: pointer; }
+.pick-menu [role=option]:hover { background: #f4f5f0; }
+.pick-menu [role=option].active { background: #e6efe8; }
+/* Each card is its own layer (its entrance animation): lift the one with the open list over the next card. */
+.day:has(.pick-menu) { position: relative; z-index: 1; }
+.pick-empty { display: block; padding: 8px; color: var(--muted); }
+
 .task textarea {
   width: 100%;
   min-height: 58px;

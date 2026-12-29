@@ -196,6 +196,22 @@ export function ownWorkDefaults(own = {}) {
 export const TASK_REQUIRED = {taskType:'Task Type', priority:'Priority', client:'Client Name', module:'Module', status:'Task Status'};
 export const TASK_MAX = 30;
 const optionKey = s => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+// The names a pick list offers for what was typed (null or blank: all of them): every typed word must be in the name.
+export function pickOptions(options, query) {
+  const words = optionKey(query).split(' ').filter(Boolean);
+  const seen = new Set();
+  return (options || []).filter(o => {
+    const key = optionKey(o);
+    if (!key || seen.has(key) || !words.every(w => key.includes(w))) return false;
+    seen.add(key);
+    return true;
+  });
+}
+// Which offered name Enter takes: the exact one typed, else the first; none while the box is empty.
+export function firstPick(found, typed) {
+  if (!optionKey(typed) || !found.length) return -1;
+  return Math.max(0, found.findIndex(o => optionKey(o) === optionKey(typed)));
+}
 // ACE option texts carry stray spaces ("Cloud LIS "); match loosely, keep ACE's exact text.
 export function snapOption(value, choices) {
   if (!value || !choices) return value;

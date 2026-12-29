@@ -4,6 +4,7 @@ import {autoMarkDone, backToTimesheet, taskIssues, snapOption, markDone, complet
 import {useRecorder} from './recorder';
 import {readStored, writeStored} from './agent';
 import {PageHeader, Stepper} from './layout';
+import {PickList} from './pick-list';
 
 const DEFAULTS_KEY = 'ace.taskDefaults';
 const FIELDS = [['taskType','Task Type'],['priority','Priority'],['frdNature','FRD Nature'],['status','Task Status']];
@@ -25,10 +26,10 @@ function blankTask(defaults) {
     targetDate:`${due.getFullYear()}-${pad(due.getMonth()+1)}-${pad(due.getDate())}T18:00`, warnings:[], source:null};
 }
 
-function Choice({label, value, options, disabled, onChange, required, list}) {
+function Choice({label, value, options, disabled, onChange, required, noun}) {
   const bad = required && (!value || (options && !options.includes(value)));
-  if (list) return <label className={'tf '+(bad?'bad':'')}><span>{label}{required && <i>*</i>}</span>
-    <input list={list} value={value} disabled={disabled} placeholder="Type to search…" onChange={e=>onChange(e.target.value)}/>
+  if (noun) return <label className={'tf '+(bad?'bad':'')}><span>{label}{required && <i>*</i>}</span>
+    <PickList label={label} noun={noun} value={value} options={options} disabled={disabled} placeholder="Type to search…" onChange={onChange}/>
   </label>;
   return <label className={'tf '+(bad?'bad':'')}><span>{label}{required && <i>*</i>}</span>
     <select value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}>
@@ -38,7 +39,7 @@ function Choice({label, value, options, disabled, onChange, required, list}) {
   </label>;
 }
 
-export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}) {
+export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt, listsAt, onListsRead}) {
   const [options, setOptions] = useState(null);
   const [meta, setMeta] = useState({});
   const [notes, setNotes] = useState('');
@@ -68,8 +69,8 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
     }).catch(() => setAgents([]));
   }, []);
   useEffect(() => {if (agent) writeStored('ace.agent', agent);}, [agent]);
-  // Settings saved: your client and module for own-work tickets may have changed.
-  useEffect(() => {if (settingsAt) api('/task-options').then(loadOptions).catch(() => {});}, [settingsAt]);
+  // Settings saved (your client and module for own-work tickets may have changed), or ACE's lists were read again.
+  useEffect(() => {if (settingsAt || listsAt) api('/task-options').then(loadOptions).catch(() => {});}, [settingsAt, listsAt]);
   // Unsaved ACE tabs are still waiting for you; a new batch would lose track of them.
   const batchOpen = () => {
     if (!tasks.some(t => t.outcome?.status === 'filled')) return false;
@@ -119,7 +120,7 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
   const covered = tasks.filter(t => t.existingTicket).length;
   const locked = !!busy || mic.recording;
 
-  const refresh = () => work('Reading options from ACE…', async () => loadOptions(await api('/task-options/refresh', {})));
+  const refresh = () => work('Reading options from ACE…', async () => {loadOptions(await api('/task-options/refresh', {})); onListsRead();});
   const draft = (text = notes, ask = false) => work(`Drafting tasks with ${agents.find(a => a.id === agent)?.label || 'your agent'}…`, async () => {
     if (!agent) throw new Error('No coding agent is set up. Run setup_agents.ps1, then reload.');
     // Empty defaults fall back to the user's standard ticket values; anything set on the left wins.
@@ -185,8 +186,8 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
           <div className="defaults">
             <span className="eyebrow">DEFAULTS WHEN NOT SAID</span>
             <div className="tf-grid">
-              <Choice label="Client" list="ace-clients" value={defaults.client||''} options={options?.client} disabled={locked} onChange={v=>setDefaults({...defaults, client:v})}/>
-              <Choice label="Module" list="ace-modules" value={defaults.module||''} options={options?.module} disabled={locked} onChange={v=>setDefaults({...defaults, module:v})}/>
+              <Choice label="Client" noun="client" value={defaults.client||''} options={options?.client} disabled={locked} onChange={v=>setDefaults({...defaults, client:v})}/>
+              <Choice label="Module" noun="module" value={defaults.module||''} options={options?.module} disabled={locked} onChange={v=>setDefaults({...defaults, module:v})}/>
               <Choice label="Task Type" value={defaults.taskType||''} options={options?.taskType} disabled={locked} onChange={v=>setDefaults({...defaults, taskType:v})}/>
               <Choice label="Priority" value={defaults.priority||''} options={options?.priority} disabled={locked} onChange={v=>setDefaults({...defaults, priority:v})}/>
             </div>
@@ -269,8 +270,8 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
                     </div>
                   </div>}
                   <div className="tf-grid">
-                    <Choice label="Client Name" required list="ace-clients" value={t.client} options={options?.client} disabled={off} onChange={v=>update(i,{client:v})}/>
-                    <Choice label="Module" required list="ace-modules" value={t.module} options={options?.module} disabled={off} onChange={v=>update(i,{module:v})}/>
+                    <Choice label="Client Name" required noun="client" value={t.client} options={options?.client} disabled={off} onChange={v=>update(i,{client:v})}/>
+                    <Choice label="Module" required noun="module" value={t.module} options={options?.module} disabled={off} onChange={v=>update(i,{module:v})}/>
                     {FIELDS.map(([f, label]) => <Choice key={f} label={label} required={f!=='frdNature'} value={t[f]} options={options?.[f]} disabled={off} onChange={v=>update(i,{[f]:v})}/>)}
                     <label className={'tf '+(!t.targetDate?'bad':'')}><span>Target Date<i>*</i></span>
                       <input type="datetime-local" value={t.targetDate} disabled={off} onChange={e=>update(i,{targetDate:e.target.value})}/>
@@ -341,8 +342,6 @@ export function TaskApp({modeSwitch, ideaNotes, ticketJob, onLinked, settingsAt}
       </div>
     </main>
 
-    <datalist id="ace-clients">{[...new Set(options?.client || [])].map(o=><option key={o} value={o}/>)}</datalist>
-    <datalist id="ace-modules">{[...new Set(options?.module || [])].map(o=><option key={o} value={o}/>)}</datalist>
     {busy && <div role="status" className="status"><span className="spinner"/>{busy}</div>}
   </div>;
 }

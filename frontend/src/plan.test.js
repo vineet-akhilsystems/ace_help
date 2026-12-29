@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {aceFieldIssues} from './plan';
+import {aceFieldIssues, firstPick, pickOptions} from './plan';
 import {total,validation,tagTask,taskIssues,adjustLongDay,snapOption,ticketlessRows,applyTicketLinks,ideaNotes,markDone,completionIssues,aceTask,groupIssues,syncStatusNote,STATUS_NOTES,stillInProgress,autoMarkDone,backToTimesheet,guidelineHints} from './plan';
 describe('shift window',()=>{
   const day=(start,end)=>[{date:'2026-09-23',tasks:[{description:'Work',start,end}]}];
@@ -277,5 +277,34 @@ describe('ACE ticket guideline hints',()=>{
     const work={taskType:'New Requirement', keyword:'Triage Alert View', description:'I added the triage alert view.', employeeRemarks:'I added it.'};
     expect(guidelineHints(work)).toEqual([]);
     expect(guidelineHints({...work, keyword:'triage, alert, view'})).toEqual([expect.stringContaining('name of the issue')]);
+  });
+});
+
+describe('pickOptions', () => {
+  const clients = [' Medtrial Interface', 'Augastam (New Product)', 'Care Aurangabad', 'Care Hospital, Nagpur',
+    'Yashoda  Medicity', 'Yashoda Medicity'];
+  it('offers every client until something is typed, each once', () => {
+    expect(pickOptions(clients, null)).toEqual([' Medtrial Interface', 'Augastam (New Product)', 'Care Aurangabad',
+      'Care Hospital, Nagpur', 'Yashoda  Medicity']);
+    expect(pickOptions(clients, '  ')).toHaveLength(5);
+  });
+  it('finds a client by any of its words, in any order and case', () => {
+    expect(pickOptions(clients, 'care')).toEqual(['Care Aurangabad', 'Care Hospital, Nagpur']);
+    expect(pickOptions(clients, 'nagpur CARE')).toEqual(['Care Hospital, Nagpur']);
+    expect(pickOptions(clients, 'nobody')).toEqual([]);
+  });
+  it('is empty while the list has not been read from ACE', () => {
+    expect(pickOptions(undefined, 'care')).toEqual([]);
+  });
+});
+
+describe('firstPick', () => {
+  it('is the exact name when there is one, not a longer name listed before it', () => {
+    expect(firstPick(['Akhil Billing', 'Billing '], ' billing')).toBe(1);
+  });
+  it('is the first match otherwise, and nothing while the box is empty', () => {
+    expect(firstPick(['Care Aurangabad', 'Care Hospital'], 'care')).toBe(0);
+    expect(firstPick(['Care Aurangabad'], ' ')).toBe(-1);
+    expect(firstPick([], 'x')).toBe(-1);
   });
 });

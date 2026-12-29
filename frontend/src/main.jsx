@@ -11,11 +11,12 @@ import {Settings} from './settings.jsx';
 import {AceActivity} from './ace-activity';
 import {Welcome} from './welcome';
 import {PageHeader, Stepper, TopBar} from './layout';
+import {PickList} from './pick-list';
 import {versionLine, visibleModes} from './settings';
 import {WHATS_NEW, entryKey, pollPath, updateMessage} from './whats-new';
 import './style.css';
 
-function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse}) {
+function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, listsAt, onDaysInUse}) {
   const [date, setDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [range, setRange] = useState(false);
@@ -71,7 +72,7 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse
     api('/settings').then(s => setAceFields(f => ({taskNames:s.taskNames || f.taskNames,
       clients:[...new Set((s.clients || []).map(c => c.trim()))], modules:[...new Set((s.modules || []).map(m => m.trim()))]})))
       .catch(() => {});
-  }, [settingsAt]);
+  }, [settingsAt, listsAt]);
   useEffect(() => {
     loadTickets();
     return () => {clearInterval(recordingTimer.current); streams.current?.getTracks().forEach(t=>t.stop());};
@@ -501,8 +502,6 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse
               </div>
             )}
 
-            <datalist id="ace-clients">{aceFields.clients.map(c => <option key={c} value={c}/>)}</datalist>
-            <datalist id="ace-modules">{aceFields.modules.map(m => <option key={m} value={m}/>)}</datalist>
             <div className="plans-scroll-area">
               {plans.map((p,di)=>(
                 <article className="day panel" key={p.date}>
@@ -532,12 +531,12 @@ function App({modeSwitch, jump, linked, onCreateTickets, settingsAt, onDaysInUse
                         </div>
                         <div className="task-ace-fields">
                           <label>Client
-                            <input aria-label={`Client ${di+1}.${ti+1}`} list="ace-clients" value={t.client||''} disabled={!!busy||fillAttempted}
-                              onChange={e=>updateTask(di,ti,{client:e.target.value})}/>
+                            <PickList label={`Client ${di+1}.${ti+1}`} noun="client" value={t.client||''} options={aceFields.clients} disabled={!!busy||fillAttempted}
+                              onChange={client=>updateTask(di,ti,{client})}/>
                           </label>
                           <label>Module
-                            <input aria-label={`Module ${di+1}.${ti+1}`} list="ace-modules" value={t.module||''} disabled={!!busy||fillAttempted}
-                              onChange={e=>updateTask(di,ti,{module:e.target.value})}/>
+                            <PickList label={`Module ${di+1}.${ti+1}`} noun="module" value={t.module||''} options={aceFields.modules} disabled={!!busy||fillAttempted}
+                              onChange={module=>updateTask(di,ti,{module})}/>
                           </label>
                         </div>
                         <textarea
@@ -657,6 +656,7 @@ function Root() {
   const [ticketJob, setTicketJob] = useState(null);
   const [linked, setLinked] = useState(null);
   const [settingsAt, setSettingsAt] = useState(0);
+  const [listsAt, setListsAt] = useState(0);  // when ACE's client and module lists were last read, in any tab
   const [setup, setSetup] = useState(null);  // {configured, hiddenTabs} from /settings
   const [updated, setUpdated] = useState(null);  // {text, titles, hasNew} after an update
   const daysInUseRef = useRef([]);  // the dates the user changed or is acting on in Timesheet, sent with the page poll
@@ -715,16 +715,17 @@ function Root() {
   const modeSwitch = <TopBar tabs={visibleModes(MODES, setup.hiddenTabs, mode)} mode={mode} onMode={setMode} account={setup.name}
     version={version}/>;
   const fillDay = date => {setJump({date, at: Date.now()}); setMode('timesheet');};
+  const listsRead = () => setListsAt(Date.now());
   const draftIdeas = notes => {setIdeaNotes({notes, at: Date.now()}); setMode('tasks');};
   const createTickets = rows => {setTicketJob({rows, at: Date.now()}); setMode('tasks');};
   const ticketsLinked = (result, back) => {setLinked({...result, at: Date.now()}); if (back) setMode('timesheet');};
   return <>
     <div hidden={mode!=='dashboard'}><Dashboard modeSwitch={modeSwitch} onFillDay={fillDay} active={mode==='dashboard'}/></div>
-    <div hidden={mode!=='timesheet'}><App onDaysInUse={d => {daysInUseRef.current = d;}} modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets} settingsAt={settingsAt}/></div>
+    <div hidden={mode!=='timesheet'}><App onDaysInUse={d => {daysInUseRef.current = d;}} modeSwitch={modeSwitch} jump={jump} linked={linked} onCreateTickets={createTickets} settingsAt={settingsAt} listsAt={listsAt}/></div>
     <div hidden={mode!=='ideas'}><TicketIdeas modeSwitch={modeSwitch} onDraft={draftIdeas}/></div>
-    <div hidden={mode!=='tasks'}><TaskApp modeSwitch={modeSwitch} ideaNotes={ideaNotes} ticketJob={ticketJob} onLinked={ticketsLinked} settingsAt={settingsAt}/></div>
+    <div hidden={mode!=='tasks'}><TaskApp modeSwitch={modeSwitch} ideaNotes={ideaNotes} ticketJob={ticketJob} onLinked={ticketsLinked} settingsAt={settingsAt} listsAt={listsAt} onListsRead={listsRead}/></div>
     <div hidden={mode!=='assign'}><TicketAssign modeSwitch={modeSwitch}/></div>
-    <div hidden={mode!=='settings'}><Settings modeSwitch={modeSwitch} onSaved={s => {setSetup(s); setSettingsAt(Date.now());}}/></div>
+    <div hidden={mode!=='settings'}><Settings modeSwitch={modeSwitch} onListsRead={listsRead} onSaved={s => {setSetup(s); setSettingsAt(Date.now());}}/></div>
     <AceActivity/>
     {!online && <div role="alert" className="offline-note">
       <b>You're offline.</b> ACE and the AI helpers need the internet. Your work here is kept; try again when you're connected.

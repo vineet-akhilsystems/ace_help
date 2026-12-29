@@ -3,6 +3,10 @@
 import {updateNote} from './settings';
 
 export const WHATS_NEW = [
+  {date: '2026-12-29', title: 'Choosing another client works again', items: [
+    'Clicking Client or Module now shows the whole ACE list, also when the row already has a name; type to narrow it.',
+    'After you read the lists from ACE, every tab offers them straight away, without reloading the page.',
+  ]},
   {date: '2026-12-09', title: 'A reminder to fill today before you leave', items: [
     'Today\'s timesheet is now drafted 30 minutes before your day ends, so you can fill it before you leave.',
     'Until your day ends, a reminder comes every 15 minutes while today is still empty in ACE.',

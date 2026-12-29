@@ -9,7 +9,7 @@ const SECTIONS = [['account', 'Your ACE account'], ['sources', 'What the app may
   ['timesheet', 'Timesheet'], ['tabs', 'Tabs'], ['ai', 'AI helper'], ['whatsnew', 'What\'s new'], ['more', 'More (optional)']];
 
 // The Settings tab: everything a new user sets once, kept in their own .env on this PC.
-export function Settings({modeSwitch, onSaved}) {
+export function Settings({modeSwitch, onSaved, onListsRead}) {
   const [settings, setSettings] = useState(null);
   const [form, setForm] = useState(null);
   const [typedFolder, setTypedFolder] = useState('');
@@ -45,6 +45,7 @@ export function Settings({modeSwitch, onSaved}) {
     setBusy('Reading lists from ACE…'); setError('');
     try {
       await api('/task-options/refresh', {});
+      onListsRead();
       setSettings(await api('/settings'));
     } catch (e) { setError(e.message); } finally { setBusy(''); }
   }
